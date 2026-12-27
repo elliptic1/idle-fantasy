@@ -109,7 +109,7 @@ test('drops: battle gear 0.75% + 0.5% per loot perk, chests 1 in 12, site chests
   assert.match(src, /hash\(g\.seed, g\.chests, 5\) % \(site \? SITE_GEAR : 12\) === 0/);
 });
 
-test('afford (t381u): Armory tiers never badge the Gear tab (they are bought in the armory towns)', async () => {
+test('afford (t381u): Armory tiers never badge the Heroes tab (they are bought in the armory towns)', async () => {
   const { affordable, badgeText } = await import('../src/afford');
   const g = E.newGame(0, 3);
   g.level = 4; g.gold = 1e9;

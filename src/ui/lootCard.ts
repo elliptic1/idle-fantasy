@@ -24,7 +24,7 @@ export interface ItemCard {
   who: string;
   /** Beats what that hero wears now. */
   upgrade: boolean;
-  /** What happened to it: "Equip it in Gear", "Sold for 40 gold"... */
+  /** What happened to it: "Equip it in Heroes", "Sold for 40 gold"... */
   outcome: string;
   /**
    * The reveal card's one stat line, plain and positive (Todd, 2026-12-10): the gain for an

@@ -13,7 +13,7 @@ import { logical } from './projection';
 //     reward: { kind: 'item', icon, name, note? }   // icon: 24x24 canvas (art.item); note: 2nd line
 //           | { kind: 'gold', text },               // text: e.g. '+1.2K gold'
 //     sound?: (s: Sfx) => void,  // plays 'chest' on open, then 'loot' / 'coin' / 'victory'
-//     target?: () => { x, y } | null,  // where the prize flies at the end (canvas px), e.g. the Gear tab
+//     target?: () => { x, y } | null,  // where the prize flies at the end (canvas px), e.g. the Heroes tab
 //     onDone?: () => void,       // after the fly-in (also after skip(); not after cancel())
 //   });
 //   reveal.update(dt);           // each frame; returns true while busy (the caller holds the party still)
@@ -268,7 +268,7 @@ export class TreasureReveal {
         ctx.globalAlpha = 1;
       }
     }
-    // Fly-in to the target (Gear tab / gold counter), shrinking, with a short trail.
+    // Fly-in to the target (Heroes tab / gold counter), shrinking, with a short trail.
     if (t >= flyAt) {
       const u = ease(clamp((t - flyAt) / FLY, 0, 1));
       const to = o.target?.() ?? { x: this.px, y: this.py - 40 };

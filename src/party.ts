@@ -135,7 +135,7 @@ let gameRef: Game | null = null;
 // When a hero's weapon, armor/shield or trinket gets better (upgrade, Upgrade best, loot, a
 // chest, a purchase), a soft glint sweeps across that piece on the play screen. Changes are
 // detected from the save itself, so every source is covered, and the glint waits until the
-// world is visible again (main.ts: setWorldVisible) so it isn't spent behind the Gear panel.
+// world is visible again (main.ts: setWorldVisible) so it isn't spent behind the Heroes panel.
 const SHINE = 1.0;
 const gearSeen = new Int32Array(12).fill(-1);   // level * 16 + tier per slot; -1 = not seen yet
 const shineAge = new Float32Array(12).fill(9);

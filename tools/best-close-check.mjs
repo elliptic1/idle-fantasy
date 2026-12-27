@@ -1,4 +1,4 @@
-// Leaving the Gear screen while "Upgrade best" plays keeps every upgrade (Todd 2026-12-26).
+// Leaving the Heroes screen while "Upgrade best" plays keeps every upgrade (Todd 2026-12-26).
 // Boots the real game and leaves mid-run by the X, outside tap, World tab, Escape/Back and app hide;
 // each must close at once (one tap) and save the same gear and gold as the finished plan.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/best-close-check.mjs      (exit 1 on a failure)
@@ -55,7 +55,7 @@ try {
       E.loot(g, 0, 3); E.loot(g, 5, 4); E.loot(g, 7, 3);
       const sim = structuredClone(g);
       for (const s of E.planBestParty(sim, 0)) E.applyBestStep(sim, s);
-      document.getElementById('gear').click();
+      document.getElementById('heroes').click();
       return { start: JSON.stringify(g.gear), gear: JSON.stringify(sim.gear) };
     });
     await page.waitForTimeout(300);

@@ -28,7 +28,7 @@ async function check(label, act) { await p.waitForTimeout(150); const before = a
 // Heroes: pick a job for the last hero.
 await p.click('#heroes');
 await check('Heroes job pick', async () => { const sel = p.locator('#sheet-content select').last(); const opts = await sel.locator('option').allTextContents(); const cur = await sel.inputValue(); const other = (await sel.locator('option').evaluateAll(os => os.map(o => o.value))).find(v => v !== cur); await sel.selectOption(other); });
-await p.click('#gear');
+await p.click('#heroes');
 await check('Gear item upgrade', async () => { await p.locator('[id^="row-"] button:not([disabled])').last().click(); });
 await check('Gear Upgrade best', async () => { await p.click('#upgrade-best'); });
 await p.click('#shop');

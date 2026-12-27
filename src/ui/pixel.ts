@@ -207,7 +207,7 @@ export function PixelModal(title: string, opts: { host?: HTMLElement; className?
 }
 
 /** Tab icons per tab element id (the Quests tab is mounted by the quests module). */
-const TAB_ICONS: Record<string, IconName> = { 'world-tab': 'world', heroes: 'heroes', gear: 'gear', map: 'map', 'quests-tab': 'quests', shop: 'shop', settings: 'settings', 'close-sheet': 'close' };
+const TAB_ICONS: Record<string, IconName> = { 'world-tab': 'world', heroes: 'heroes', map: 'map', 'quests-tab': 'quests', shop: 'shop', settings: 'settings', 'close-sheet': 'close' };
 
 /**
  * Pixel tab bar: swaps each tab's glyph for its pixel icon. Safe to call again after a tab is

@@ -202,7 +202,7 @@ test('old saves: tiers up to the best are kept; the active main quest gets only 
   assert.ok(!system(done).sys.mainQuest!.steps.some(o => o.kind === 'armory'));
 });
 
-test("Gear screen hint: 'Tier 3 armory: Duskport, 2 days' walk'", () => {
+test("Heroes screen hint: 'Tier 3 armory: Duskport, 2 days' walk'", () => {
   const a = { tier: 3, place: { ...armoriesOf(7)[2].place, name: 'Duskport' } };
   assert.equal(armoryHintText(a, 2 * 86400).title, 'Tier 3 armory: Duskport, 2 days’ walk');
   assert.equal(armoryHintText(a, 5 * 3600).title, 'Tier 3 armory: Duskport, 5 hours’ walk');

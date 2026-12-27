@@ -6,7 +6,7 @@
 // is for this hero's job: the weapon, a shield and a cloak hang on the left of the hero; a helmet,
 // body armour and a ring on the right (see dollLayout).
 //
-// Since armories became town shops (t381u), better tiers are bought in town; the Gear screen keeps
+// Since armories became town shops (t381u), better tiers are bought in town; the Heroes screen keeps
 // the level-ups. So each slot's button is: up arrow + gold cost, with the item's tier ("T3") on
 // the slot, greyed when unaffordable, "Max" at the level cap, and "Equip T4" for found loot.
 import { canUpgrade, format, gearType, rowCap, slots, upgradeCost, type Game } from '../economy';

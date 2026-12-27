@@ -12,7 +12,7 @@ import {
   abilityLadder, afterLevelUp, changeJob, classChange, jobUnlockStatus, learnedAbilities, milestoneText,
   nextAbility, refreshUnlocks, upcomingAbilities,
 } from '../src/jobs/progression';
-import { levelUpDetail } from '../src/ui/levelToast';
+import { learnedLines, mergeLevelUps } from '../src/levelFloat';
 
 const fresh = () => { const g = E.newGame(0, 42); g.totalKills = 0; return g; };
 const ids = (xs: { id: string }[]) => xs.map(a => a.id);
@@ -174,18 +174,17 @@ test('migration from a pre-jobs (v3) save: abilities follow the hero level', () 
   assert.deepEqual([0, 1, 2, 3].map(i => learnedAbilities(g, i).length), [4, 1, 2, 4]);
 });
 
-// ---- the one "Level up!" toast -----------------------------------------------------------------------
-test('toast: one "Level up!" with a "New ability: X" line per milestone', () => {
-  assert.equal(levelUpDetail([{ who: 'Mira', level: 4, abilities: [] }]), 'Mira is now Lv 4.');
-  assert.equal(levelUpDetail([{ who: 'Mira', level: 5, abilities: ['Sunder'] }]), 'Mira is now Lv 5.\nNew ability: Sunder');
-  assert.equal(levelUpDetail([{ who: 'Mira', level: 3, abilities: [], spell: 'Fire' }]), 'Mira is now Lv 3.\nNew spell: Fire');
-  assert.equal(
-    levelUpDetail([{ who: 'Mira', level: 10, abilities: ['Brace'] }, { who: 'Iona', level: 6, abilities: [] }]),
-    'Mira Lv 10 · Iona Lv 6\nNew ability: Brace (Mira)',
-  );
+// ---- "Level up!" on the heroes, never a message (Todd 2026-12-27) --------------------------------------
+test('level-ups: one entry per hero, short lines for what was learned, and no toast', () => {
+  const mira = { hero: 0, who: 'Mira', level: 5, learned: ['Sunder'] }, iona = { hero: 2, who: 'Iona', level: 6, learned: [] };
+  assert.deepEqual(learnedLines([iona]), []);
+  assert.deepEqual(learnedLines([mira, iona]), ['Mira: Sunder']);
+  const later = mergeLevelUps([iona, mira], [{ hero: 0, who: 'Mira', level: 10, learned: ['Brace', 'Fire'] }]);
+  assert.deepEqual(later.map(u => [u.who, u.level]), [['Mira', 10], ['Iona', 6]], 'the newest level, in party order');
+  assert.deepEqual(learnedLines(later), ['Mira: Sunder', '+2 more learned']);
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  assert.match(main, /title: 'Level up!'/);
-  assert.doesNotMatch(main, /learned \$\{learned\.name\}!/, 'no separate "learned" toast');
+  assert.doesNotMatch(main, /title: 'Level up!'/, 'no toast');
+  assert.match(main, /world\.showLevelUps\(/);
 });
 
 test('no job-level UI is left: no "Job level", "JL", job level cap or job-level buttons', () => {

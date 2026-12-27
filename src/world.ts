@@ -160,6 +160,7 @@ import { sparkle } from './monsters/sparkle';
 import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingHp, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, WIPE_HP, type CareEvent } from './vitals';
 import { drawRope, drawSled, fitSled, sledPlan, sledScreenBox, SLED_GAP, SLED_MARGIN, type Band } from './sled';
 import { springDry, useSpring } from './bigworld/springs';
+import { drawLevelUps, LEVEL_SECS, levelTop, mergeLevelUps, type LevelUp } from './levelFloat';
 
 setNumberFormat(format);
 
@@ -431,7 +432,7 @@ export interface Signals {
   region: () => void;
   /** Place context changed (region, biome, sea, town, battle): for the music layer (design §2.8). */
   place?: (a: Ambience) => void;
-  /** Canvas-px position of the HUD element a treasure prize flies to ('gear' tab or 'gold' counter). */
+  /** Canvas-px position of the HUD element a treasure prize flies to ('gear': the Heroes tab; or 'gold' counter). */
   anchor?: (kind: 'gear' | 'gold') => { x: number; y: number } | null;
   /** The prize landed there (e.g. pulse the tab). `held`: the hold() token whose gold now shows. */
   collected?: (kind: 'gear' | 'gold', held?: number) => void;
@@ -671,6 +672,9 @@ export class World {
   /** When the "too easy here" hint last showed (clock seconds; xphint.weakFoesHint), null = not yet this session. */
   private weakHintAt: number | null = null;
   private heroFloats: Float[] = [];
+  /** Heroes who just levelled (levelFloat.ts), shown over their heads. */
+  private levelUps: LevelUp[] = [];
+  private levelAge = 0;
   private manualUntil = 0;
   /** Seconds of continuous drag steering (a long drag cancels "Walk there"). */
   private steerHeld = 0;
@@ -5641,7 +5645,7 @@ export class World {
   /**
    * Found gear (battle drops, guardian hoards, dungeon treasure, chests): granted at once, then
    * shown as a treasure reveal (treasure.ts): the chest pops at `at` (default: at the party), the
-   * prize rises with its procedural name (sprite-forge) and flies to the Gear tab or gold counter.
+   * prize rises with its procedural name (sprite-forge) and flies to the Heroes tab or gold counter.
    */
   private dropLoot(tier: number, source: string, at: V3 | null = null, chestTier = tier, fromChest = false) {
     const g = this.game;
@@ -5649,7 +5653,7 @@ export class World {
     const before = { ...g.gear[slot] };
     const r = loot(g, slot, tier);
     tele.itemFound(g, slot, tier, r, source);   // [analytics]
-    // Todd (2026-12-11): an item no better than what that hero has (worn or waiting in Gear) is sold
+    // Todd (2026-12-11): an item no better than what that hero has (worn or waiting on the Heroes screen) is sold
     // on the spot (economy.ts loot()). That is not news: no card, no banner, no "sold" text. A chest
     // still opens and shows its gold like any gold chest; a battle drop just ticks the gold counter.
     if (r.gold > 0) {
@@ -5661,12 +5665,12 @@ export class World {
     const name = generate(`${g.seed}:${slot}`, gearType(g, slot), gearLevel(row), row.tier).name;
     const rarity = rarityOf(tier).name;
     const who = heroNames[Math.floor(slot / 3)];
-    const note = r.stashed ? `${rarity} · ${who}: equip in Gear` : `${rarity} · equipped on ${who}`;
+    const note = r.stashed ? `${rarity} · ${who}: equip in Heroes` : `${rarity} · equipped on ${who}`;
     // The reveal's banner replaces the old toast. Its note line must fit the 176 px ribbon (about 40
     // characters at 7 px), so the source ("Dropped by ...") shows only when it fits.
     const full = `${note} · ${source}`;
     // t393u: the big reveal card (stats against what the hero wears now: before.tier).
-    const outcome = r.stashed ? 'New gear! Equip it in Gear' : `Equipped on ${who}`;
+    const outcome = r.stashed ? 'New gear! Equip it in Heroes' : `Equipped on ${who}`;
     const card = itemCard(g, slot, tier, name, outcome, before.tier);
     this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: 'gear', p: at, card });
   }
@@ -7609,7 +7613,31 @@ export class World {
     return s ? { id: s.plan.id, kind: s.plan.kind, theme: s.plan.theme, name: s.plan.name, floor: s.floor, floors: s.plan.floors, atBoss: s.atBoss, offer: s.offer?.label ?? null } : null;
   }
 
+  /**
+   * Show these level-ups on the heroes (levelFloat.ts). Right after a won fight the victory dance and the
+   * party's pause last as long. False while a fight or a scene has the screen: ask again later.
+   */
+  showLevelUps(ups: readonly LevelUp[]): boolean {
+    if (this.battle || this.defeat || this.opening || this.vscene || this.chat) return false;
+    this.levelUps = mergeLevelUps(this.levelUps, ups);
+    this.levelAge = 0;
+    if (this.victoryT > 0) {
+      this.victoryT = LEVEL_SECS;
+      this.pauseUntil = Math.max(this.pauseUntil, this.clock + LEVEL_SECS);
+    }
+    return true;
+  }
+
+  /** Hero i's head on the canvas: easing back from its battle spot, or a spot in a row when the heroes are not drawn one by one. */
+  private headAt(i: number) {
+    const s = this.heroAt[i], ls = this.lastStage[i], k = ls ? this.stageK : 0;
+    if (!s || this.flight || (this.inside && !this.inside.squad)) return { x: 90 + (i - 1.5) * 26, y: 140 };
+    const size = this.inside ? 1 : this.camera.heroScale;
+    return { x: s.x + (k ? ls.x - s.x : 0) * k, y: s.y + (k ? ls.y - s.y : 0) * k - 32 * (size + (HERO_SCALE - size) * k) };
+  }
+
   private ageFloats(dt: number) {
+    if (this.levelUps.length && (this.levelAge += dt) >= LEVEL_SECS) this.levelUps = [];
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
     for (const f of this.heroFloats) f.age += dt;
@@ -9941,7 +9969,9 @@ export class World {
     ctx.lineWidth = 3;
     ctx.strokeStyle = ink;
     // Looking around, they stay with the party.
-    const dy = !this.inside && this.look.on ? this.feetRow() - PARTY_Y : 0;
+    let dy = !this.inside && this.look.on ? this.feetRow() - PARTY_Y : 0;
+    // Above a level-up's text, not through it (the lowest reward line starts at 214).
+    if (this.levelUps.length && !this.battle) dy = Math.min(dy, levelTop(this.levelUps, this.levelUps.map(u => this.headAt(u.hero))) - 216);
     for (const fl of this.heroFloats) {
       ctx.globalAlpha = clamp(1.2 - fl.age * 1.3, 0, 1);
       const y = 176 + dy - fl.age * 18;
@@ -9958,6 +9988,7 @@ export class World {
       ctx.fillText(fl.text, 90, y);
     }
     ctx.globalAlpha = 1;
+    if (!this.battle) drawLevelUps(ctx, PIXEL_FONT, this.levelUps, this.levelAge, i => this.headAt(i));
   }
 
   /**

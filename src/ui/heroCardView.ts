@@ -1,10 +1,9 @@
-// DOM for one Heroes-screen card (t387u). The content comes from heroCards.ts (pure); main.ts
-// passes the portrait painter and the actions. Layout (2026-12-10: the last line has its own row,
+// DOM for the chosen hero's card on the Heroes screen (t387u; one at a time above their gear since
+// 2026-12-27). The content comes from heroCards.ts (pure); main.ts passes the action. Layout (2026-12-10: the last line has its own row,
 // so it never covers the HP number or the stats, down to 360 px):
-//   [portrait]  Name                 Lv 3
-//               Warrior
-//               ♥ ▬▬▬▬▬▬▬▬▬ 52
-//               ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6
+//   Name  Warrior         Details ›
+//   ♥ ▬▬▬▬▬▬▬▬▬ 52
+//   ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6
 //   Next level  45 / 120 XP   ★ Next ability
 //   ▬▬▬▬▬▬▬▬                   Lv 5: Sunder
 // Tapping the card opens the Hero detail sheet with every stat and text.
@@ -12,7 +11,6 @@ import { PixelBar, PixelIcon } from './pixel';
 import type { HeroCardModel, HeroXp } from './heroCards';
 
 export interface HeroCardDeps {
-  portrait: (i: number) => HTMLCanvasElement;
   open: (i: number) => void;
 }
 
@@ -50,15 +48,11 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   card.addEventListener('click', () => d.open(m.i));
   card.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); d.open(m.i); } });
 
-  const face = d.portrait(m.i);
-  face.classList.add('hc-face');
-
   const body = el('div', 'hc-body');
   const head = el('div', 'hc-head');
-  head.append(el('strong', 'hc-name', m.name), el('span', 'hc-lv', `Lv ${m.level}`));
+  head.append(el('strong', 'hc-name', m.name), el('span', 'hc-jobname', m.job));   // (the level is on the hero's tab)
   if (m.ko) head.append(el('span', 'hc-ko', 'KO'));
-  const job = el('div', 'hc-job');
-  job.append(el('span', 'hc-jobname', m.job));
+  head.append(el('span', 'hc-more', 'Details ›'));
 
   const hp = el('div', 'hc-hp');
   const bar = PixelBar('hc-hpbar', 'hp');
@@ -74,7 +68,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
     chip.append(PixelIcon(s.icon), el('b', '', s.text));
     stats.append(chip);
   }
-  body.append(head, job, hp, stats);
+  body.append(head, hp, stats);
 
   const acts = el('div', 'hc-acts');
   // Beside the XP: the next job ability and the level that teaches it.
@@ -90,6 +84,6 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
     next.append(el('span', 'hc-next-k', 'All job abilities learned'));
   }
   acts.append(xpMeter(m.xp, `xp-${m.i}`), next);
-  card.append(face, body, acts);
+  card.append(body, acts);
   return card;
 }

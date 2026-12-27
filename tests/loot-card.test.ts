@@ -20,7 +20,7 @@ const game = () => { const g = E.newGame(0, 4242); for (const h of g.heroes) h.l
 
 test('an item card: name, rarity, one stats line, who wears it, Upgrade! when it beats the worn gear', () => {
   const g = game();
-  const up = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Gear');
+  const up = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Heroes');
   assert.equal(up.upgrade, true);
   assert.match(up.stats, /^ATK \d[\d,]* → \d[\d,]*$/);
   assert.equal(up.who, `${E.heroNames[0]} · ${E.jobs[g.heroes[0].job].name}`);
@@ -36,7 +36,7 @@ test('the reveal card line is plain and positive: "Luck +10%", never "+0% →"; 
   const ring = itemCard(g, 2, 2, 'Sturdy Capelet', 'New gear!', 0);
   assert.match(ring.line, /^Luck \+\d+%$/);
   assert.doesNotMatch(ring.line, /→|\+0%/);
-  const sword = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Gear');
+  const sword = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Heroes');
   assert.match(sword.line, /^Attack \+\d[\d,]*$/);
   assert.match(itemCard(g, 1, 4, 'Coat', '').line, /^Defense \+\d/);
   const spare = itemCard(g, 4, 1, 'Old Coat', 'A spare: sold for 4 gold');
@@ -85,7 +85,7 @@ test('a burst never becomes a long chain: the waiting cards fold into one summar
 
 test('loot found away is one summary card: best first, a count, upgrades waiting', () => {
   const g = game();
-  const cards = [itemCard(g, 0, 1, 'Spare', 'Sold'), itemCard(g, 3, 4, 'Big Axe', 'Equip it in Gear'), itemCard(g, 5, 2, 'Charm', 'Equip it in Gear'), itemCard(g, 7, 1, 'Spare 2', 'Sold')];
+  const cards = [itemCard(g, 0, 1, 'Spare', 'Sold'), itemCard(g, 3, 4, 'Big Axe', 'Equip it in Heroes'), itemCard(g, 5, 2, 'Charm', 'Equip it in Heroes'), itemCard(g, 7, 1, 'Spare 2', 'Sold')];
   const s = summarize(cards, 'Treasure found while away');
   assert.equal(s.kind, 'summary');
   assert.equal(s.count, 4);

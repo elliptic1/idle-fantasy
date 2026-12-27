@@ -124,7 +124,7 @@ const SCENES = [
     return async (p, shot) => { await shot('04b-quests-second-toast', 1500); await shot('04c-quests-third-toast', 1400); };
   }],
   ['05-heroes-levelup-toast', async page => { await tab(page, 'heroes'); await settle(page, 400); await fire(page, levelUp); }],
-  ['06-gear-claim-toast', async page => { await tab(page, 'gear'); await settle(page, 400); await fire(page, claim); }],
+  ['06-gear-claim-toast', async page => { await tab(page, 'heroes'); await settle(page, 400); await fire(page, claim); }],
   ['07-settings-toast', async page => { await page.click('#settings'); await settle(page, 400); await fire(page, claim); }],
   ['08-shop-toast', async page => { await page.click('#shop'); await settle(page, 400); await fire(page, levelUp); }],
   ['09-world-item-card-and-toast', async page => {
@@ -154,7 +154,7 @@ const SCENES = [
   }],
   ['14-hero-view-levelup', async page => {
     await tab(page, 'heroes'); await settle(page, 500);
-    await page.click('#sheet-content canvas >> nth=0');
+    await page.click('.hero-card');
     await settle(page, 700); await fire(page, levelUp);
     // The hero screen fills the window: the level-up toast waits and shows once it is closed.
     return async (p, shot) => { await p.keyboard.press('Escape'); await shot('14b-hero-view-closed-levelup-toast-shows', 800, ['toast']); };
@@ -178,7 +178,7 @@ const SCENES = [
   }],
   ['25-hero-view-quest-complete', async page => {
     await tab(page, 'heroes'); await settle(page, 500);
-    await page.click('#sheet-content canvas >> nth=0'); await settle(page, 700);
+    await page.click('.hero-card'); await settle(page, 700);
     await fire(page, QUEST);
   }],
   ['26-generic-dialog-window-quest-complete', async page => {
@@ -189,7 +189,7 @@ const SCENES = [
     return async (p, shot) => { await p.evaluate(() => document.getElementById('qa-window').remove()); await shot('26b-generic-window-closed-toast-shows', 700, ['toast']); };
   }],
   ['27-pixelmodal-gear-detail-quest-complete', async page => {
-    await tab(page, 'gear'); await settle(page, 500);
+    await tab(page, 'heroes'); await settle(page, 500);
     await page.evaluate(() => { const m = window.__idle.PixelModal('Iron Sword', {}); m.body.textContent = 'Gear detail'; });
     await settle(page, 300);
     await fire(page, QUEST);

@@ -67,7 +67,7 @@ import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
 import { iconChip, jobsStrip, openJobPicker, refreshJobsWindow, type JobsUi } from './jobs/ui';
-import { levelUpDetail } from './ui/levelToast';
+import { mergeLevelUps, type LevelUp } from './levelFloat';
 import { heroCardModel, heroXp } from './ui/heroCards';
 import { heroCard, setXpMeter } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
@@ -147,6 +147,7 @@ notesInPaces(game);
 // The hero levels already announced (noteLevelUps). Taken before an older save's unspent XP is shared
 // out (Todd 2026-12-27: XP levels heroes by itself), so the levels that gives are announced too.
 let toldLevels = game.heroes.map(h => h.level);
+let levelsToShow: LevelUp[] = [];   // told, not yet seen on the heroes (another screen or a fight is in the way)
 shareOldPool(game);
 // World rev 7 (design §11.8): new games and older worlds start at home on the big planet; heroes,
 // gold, renown and purchases are kept.
@@ -180,10 +181,9 @@ let track: Track = 'title';
 let hintTimer = 0;
 const HINTS_KEY = 'idle-fantasy.hints';
 // Tabs and the page each one selects. The world view is selected whenever no sheet is open.
-const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', gear: 'gear', map: 'map', quests: 'quests-tab', shop: 'shop', settings: 'settings' };
+const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', map: 'map', quests: 'quests-tab', shop: 'shop', settings: 'settings' };
 const SUBTITLES: Record<string, string> = {
-  heroes: 'Heroes earn XP together and level up on their own',
-  gear: 'Spend gold to upgrade each item',
+  heroes: 'Pick a hero to see and upgrade',
   map: 'Places you know of: tap one to find it, then walk or warp',
   quests: 'Story, dailies and the town boards',
   bestiary: 'Every monster you have met, land by land',
@@ -383,7 +383,7 @@ function drawCard(c: LootCard) {
     for (const it of c.items) row.append(bigSprite(it.slot, it.tier, 56));
     lootCard.append(node('div', 'loot-glow'), node('strong', 'loot-name', c.title), row,
       node('p', 'loot-stats', c.items.map(i => i.name).join(' · ') + (c.more ? ` · and ${c.more} more` : '')),
-      node('small', 'loot-outcome', c.upgrades ? `${c.upgrades} upgrade${c.upgrades > 1 ? 's' : ''} waiting in Gear` : `${c.count} item${c.count > 1 ? 's' : ''} found`));
+      node('small', 'loot-outcome', c.upgrades ? `${c.upgrades} upgrade${c.upgrades > 1 ? 's' : ''} waiting in Heroes` : `${c.count} item${c.count > 1 ? 's' : ''} found`));
   }
   lootCard.append(node('small', 'loot-tap', 'Tap to close'));
   lootCard.className = `loot-card px-panel ${c.kind}`;
@@ -420,8 +420,8 @@ const hudGold = new HeldCounter();
 const world = new World(canvas, game, {
   toast: showNotice,
   anchor: kind => {
-    // Where a chest prize flies: the Gear tab or the gold counter, in canvas pixels.
-    const el = byId(kind === 'gear' ? 'gear' : 'gold');
+    // Where a chest prize flies: the Heroes tab or the gold counter, in canvas pixels.
+    const el = byId(kind === 'gear' ? 'heroes' : 'gold');
     const c = canvas.getBoundingClientRect(), r = el.getBoundingClientRect();
     if (!c.width || !r.width) return null;
     return { x: (r.left + r.width / 2 - c.left) / c.width * 180, y: (r.top + r.height / 2 - c.top) / c.height * 320 };
@@ -455,7 +455,7 @@ const world = new World(canvas, game, {
   // number on the box waits (heldCounter.ts).
   collected: (kind, held) => {
     if (held) { hudGold.release(held, performance.now(), game.gold); showGold(); }
-    pulseStat(kind === 'gear' ? 'gear' : 'gold');
+    pulseStat(kind === 'gear' ? 'heroes' : 'gold');
   },
   hold: (_kind, amount) => { const t = hudGold.hold(amount, performance.now()); showGold(); return t; },
   touchHold: held => hudGold.touch(held, performance.now()),
@@ -719,8 +719,8 @@ function refreshHud() {
   const need = world.needsUpgrades;
   const can = affordable(game);
   const foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
-  setReady('gear', 'Gear', badgeText(can));
-  if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
+  setReady('heroes', 'Heroes', badgeText(can));
+  if (gearReady) maybeHint('gold', 'heroes', foundReady ? 'You found gear! Tap Heroes to equip it.' : 'Enough gold for an upgrade! Tap Heroes.');
   if (hintTimer && performance.now() > hintTimer) hideHint();
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
   // [jobs] unlocks as soon as they are met, spending Star Shards where a job costs any
@@ -741,10 +741,7 @@ function refreshHud() {
     save();
     refreshJobsWindow();
     if (panel === 'heroes') {   // the shard count and job rows changed
-      const top = content.scrollTop;
-      showHeroes();
-      content.scrollTop = top;
-      heroView?.refresh();
+      redrawHeroes();
     }
   }
   // [class change] grow up as soon as the party qualifies; play the celebration when nothing is open
@@ -758,8 +755,7 @@ function refreshHud() {
       refreshHud();
     });
   }
-  if (panel === 'heroes') updateHeroes();
-  if (panel === 'gear') updateGear();
+  if (panel === 'heroes') { updateHeroes(); updateGear(); }
   if (panel === 'shop') setPool('pool-shop', game.gold);
   quests?.refresh(); // [quests] tick + badge + HUD tracker
 }
@@ -890,7 +886,6 @@ function setPool(id: string, value: number) {
 /** One Heroes-screen card (t387u). */
 function heroCardEl(i: number): HTMLElement {
   return heroCard(heroCardModel(game, i), {
-    portrait: heroPortrait,
     open: k => openHero(k),
   });
 }
@@ -906,27 +901,41 @@ function redrawHeroes() {
 }
 
 /**
- * One "Level up!" toast for every hero who levelled since the last look, wherever the XP came from
- * (a fight, a quest, time away, a pack: economy.shareXp). A job milestone adds "New ability: X".
+ * Every hero who levelled since the last look, wherever the XP came from (a fight, a quest, time away,
+ * a pack: economy.shareXp). It shows on the heroes in the world (levelFloat.ts), never as a message; with
+ * the Heroes screen open, on the hero's card.
  */
 function noteLevelUps() {
-  if (!playing || game.heroes.every((h, i) => h.level === toldLevels[i])) return;
-  const before = toldLevels;
-  toldLevels = game.heroes.map(h => h.level);
-  const ups = game.heroes.map((h, i) => ({
-    who: heroNames[i], level: h.level, from: before[i],
-    abilities: afterLevelUp(game, i).map(a => a.name), grown: spellRankUps(game, i, before[i]),
-    spell: skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name).join(', ') || undefined,
-  })).filter(u => u.level > u.from);
-  if (!ups.length) return;
-  let cost = 0;
-  for (const u of ups) for (let l = u.from; l < u.level; l++) cost += levelCost(l);
-  analytics.levelUps(before, toldLevels, game.heroes.map(h => jobs[h.job].name), 'auto', cost);
-  moments.note(ups.length === 1 ? say.levelUp(ups[0].who, ups[0].level) : say.levelUp(), Date.now(), 'minor', 'level_up');   // [share]
-  sfx('levelup');
-  showNotice({ title: 'Level up!', detail: levelUpDetail(ups), tone: 'level' });
-  save();
-  redrawHeroes();
+  if (!playing) return;
+  if (game.heroes.some((h, i) => h.level !== toldLevels[i])) {
+    const before = toldLevels;
+    toldLevels = game.heroes.map(h => h.level);
+    const ups = game.heroes.map((h, i): LevelUp => ({
+      hero: i, who: heroNames[i], level: h.level,
+      learned: [
+        ...afterLevelUp(game, i).map(a => a.name),
+        ...skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name),
+        ...spellRankUps(game, i, before[i]),
+      ],
+    })).filter(u => u.level > before[u.hero]);
+    if (ups.length) {
+      let cost = 0;
+      for (const u of ups) for (let l = before[u.hero]; l < u.level; l++) cost += levelCost(l);
+      analytics.levelUps(before, toldLevels, game.heroes.map(h => jobs[h.job].name), 'auto', cost);
+      moments.note(ups.length === 1 ? say.levelUp(ups[0].who, ups[0].level) : say.levelUp(), Date.now(), 'minor', 'level_up');   // [share]
+      save();
+      if (panel === 'heroes' && sheet.open) {
+        sfx('levelup');
+        redrawDoll();
+        heroView?.refresh();
+        if (ups.some(u => u.hero === dollHero())) document.querySelector('.hero-card')?.classList.add('just-forged');
+      } else levelsToShow = mergeLevelUps(levelsToShow, ups);
+    }
+  }
+  if (levelsToShow.length && !sheet.open && !classScene && world.showLevelUps(levelsToShow)) {
+    levelsToShow = [];
+    sfx('levelup');
+  }
 }
 
 /** The Jobs section's helpers (also used by the Hero screen's job picker). */
@@ -940,12 +949,7 @@ function jobsUi(): JobsUi {
       if (n) showNotice({ ...n, tone: 'level' });
       save();
       refreshHud();
-      if (panel === 'heroes') {
-        const top = content.scrollTop;
-        showHeroes();
-        content.scrollTop = top;
-      }
-      heroView?.refresh();
+      redrawHeroes();
     },
   };
 }
@@ -965,7 +969,7 @@ function openHero(i: number) {
       return { known: known.length ? known.map(s => s.name).join(', ') : 'None yet', next: next ? `Learns ${next.name} at Lv ${next.level}` : undefined };
     },
     sound: s => sfx(s),
-    onClose: () => { heroView = null; if (panel === 'heroes') { const top = content.scrollTop; showHeroes(); content.scrollTop = top; } },
+    onClose: () => { heroView = null; redrawHeroes(); },
   }, i);
   sfx('select');
 }
@@ -979,19 +983,6 @@ function updateHeroes() {
     if (box) setXpMeter(box, heroXp(game, i));
   });
   heroView?.refresh();
-}
-
-function showHeroes() {
-  showSheet('heroes', 'Heroes');
-  // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
-  // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.
-  const strip = jobsStrip(jobsUi());
-  // Todd 2026-12-11: no level cap. The chip says how much the lands here still teach (the level-gap falloff).
-  const here = xpHereInfo(game);
-  strip.prepend(iconChip({ node }, 'up', here.short, here.hint));
-  content.append(strip);
-  game.heroes.forEach((_, i) => content.append(heroCardEl(i)));
-  close.focus();
 }
 
 // ---- Gear (spend gold) -------------------------------------------------------------
@@ -1024,10 +1015,10 @@ function foundDeps(): FoundGearDeps {
       sfx('loot');
       showNotice({ title: 'Found gear equipped', detail: 'Higher tiers: more attack, speed and HP.', gear: found[0], tone: 'loot' });
       save();
-      showGear();
+      showHeroes();
       refreshHud();
     },
-    showHero: h => { if (panel === 'gear') { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), h)); updateGear(); } },
+    showHero: h => { if (panel === 'heroes') { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), h)); updateGear(); } },
   };
 }
 
@@ -1064,7 +1055,7 @@ function dollDeps(): GearDollDeps {
   return {
     game,
     heroName: h => heroNames[h],
-    jobName: h => jobs[game.heroes[h].job].name,
+    card: heroCardEl,
     portrait: heroPortrait,
     gearPicture: i => gearPicture(i),
     gearName: i => gearName(i),
@@ -1078,7 +1069,7 @@ function dollDeps(): GearDollDeps {
 /** Re-render the doll in place (keeps the scroll), flashing the slot that changed. */
 function redrawDoll(changed?: number) {
   const old = document.querySelector('.doll-wrap');
-  if (!old || panel !== 'gear') return;
+  if (!old || panel !== 'heroes') return;
   old.replaceWith(gearDoll(dollDeps(), dollHero()));
   if (changed !== undefined) document.getElementById(`row-${changed}`)?.classList.add('just-forged');
   updateGear();
@@ -1098,7 +1089,7 @@ function gearDetail(i: number) {
 }
 
 // ---- t381u: armories are real town shops (bigworld/armories.ts) ----------------------------------
-/** The Gear screen's pointer to the next armory: where, how far, Tier what. */
+/** The Heroes screen's pointer to the next armory: where, how far, Tier what. */
 function armoryHint() {
   const next = world.nextArmory();
   const box = node('div', 'armory-banner');
@@ -1179,7 +1170,7 @@ const bestWait = (run: NonNullable<typeof bestRun>, ms: number) => run.skip ? Pr
   const t = setTimeout(res, ms);
   run.wake = () => { clearTimeout(t); res(); };
 });
-/** Do every step still to come now, without the show (a tap, the Gear screen closing, the app going away). */
+/** Do every step still to come now, without the show (a tap, the Heroes screen closing, the app going away). */
 function finishBestRun() {
   if (!bestRun) return;
   bestRun.skip = true;
@@ -1226,7 +1217,7 @@ async function runBestParty() {
   try {
     let paged = false;
     for (const step of steps) {
-      if (panel !== 'gear' || !sheet.open) run.skip = true;   // they left the screen: finish quietly
+      if (panel !== 'heroes' || !sheet.open) run.skip = true;   // they left the screen: finish quietly
       const hero = step.hero, name = heroNames[hero], did = step.equips.length + step.levels.length > 0;
       if (!run.skip) {
         if (paged) { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero)); updateGear(); await bestWait(run, BEST_PAGE_MS); }
@@ -1259,7 +1250,7 @@ async function runBestParty() {
     note.remove();
     save();
     refreshHud();
-    if (panel === 'gear' && sheet.open) { gearDoll(dollDeps(), steps[steps.length - 1].hero); showGear(); }   // stays on the last hero
+    if (panel === 'heroes' && sheet.open) { gearDoll(dollDeps(), steps[steps.length - 1].hero); showHeroes(); }   // stays on the last hero
     if (upgradesTotal || equippedTotal) {
       sfx('upgrade');
       const parts = [equippedTotal ? equippedTotal + ' found item' + (equippedTotal > 1 ? 's' : '') + ' equipped' : '', upgradesTotal ? upgradesTotal + ' upgrade' + (upgradesTotal > 1 ? 's' : '') + ' forged' : ''].filter(Boolean);
@@ -1268,9 +1259,10 @@ async function runBestParty() {
   }
 }
 
-function showGear() {
-  showSheet('gear', 'Gear');
-  const top = poolBar('pool-gold', 'gold to spend');
+/** Heroes and their gear on one screen (Todd 2026-12-27): pick a hero, see their stats, upgrade what they wear. */
+function showHeroes() {
+  showSheet('heroes', 'Heroes');
+  const top = poolBar('pool-gold', 'gold');
   const best = button('Upgrade best', 'gold-button small', () => { void runBestParty(); });
   best.id = 'upgrade-best';
   top.append(best);
@@ -1278,8 +1270,13 @@ function showGear() {
   content.append(top);
   const foundSec = foundGear(foundDeps());   // 2026-12-12: one card per found item (what, who, stat changes)
   if (foundSec) content.append(foundSec);
-  content.append(gearDoll(dollDeps()));   // t397u: paper doll, one hero at a time
+  content.append(gearDoll(dollDeps()));   // one hero at a time: the card, then the gear where it is worn
   content.append(armoryHint());   // t381u: tiers are bought at the armories now
+  // Star Shards, class change and the "?" about levels and jobs. The first chip says how much the lands
+  // here still teach (Todd 2026-12-11: no level cap, a falloff).
+  const strip = jobsStrip(jobsUi()), here = xpHereInfo(game);
+  strip.prepend(iconChip({ node }, 'up', here.short, here.hint));
+  content.append(strip);
   updateGear();
   close.focus();
 }
@@ -2791,7 +2788,7 @@ function collectAway() {
   const kept = found.filter(f => f.stashed || f.equipped);
   if (kept.length) {
     const items: ItemCard[] = kept.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
-      f.stashed ? 'Equip it in Gear' : 'Equipped'));
+      f.stashed ? 'Equip it in Heroes' : 'Equipped'));
     showCard(kept.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
   }
   const held = p.gold > 0 ? hudGold.hold(p.gold, performance.now()) : 0;
@@ -3026,7 +3023,6 @@ function resumeSplash() {
 
 // ---- input --------------------------------------------------------------------------
 byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
-byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
 byId('map').addEventListener('click', () => { sfx('select'); analytics.mapOpen('tab'); showMap(); });
 byId('hurry').addEventListener('click', () => { sfx('select'); showHurry(); });
 byId('dest').addEventListener('click', () => { sfx('select'); analytics.mapOpen('dest_chip'); const d = game.world?.dest; if (d && mapView) { centreGlobe(mapView, d.p); mapFollow = false; } showMap(); });
@@ -3514,7 +3510,7 @@ function frame(now: number) {
   }
   if (hudGold.holding || hudGold.counting(now)) showGold(now);   // chest gold counting up at the pulse
   stepMapFade(now);
-  setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
+  setWorldVisible(!sheet.open);   // gear shine waits until the Heroes panel is closed
   // A draw that throws must not freeze the picture for good while the walk goes on (Todd 2026-12-14: a
   // missing biome light threw every frame): the next frame starts from a clean canvas state, and the
   // first few causes go to analytics so the next one is found without a phone attached.

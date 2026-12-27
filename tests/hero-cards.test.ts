@@ -41,7 +41,7 @@ test('Todd 2026-12-10: the XP and next ability sit in their own row (never over 
   const { readFileSync } = await import('node:fs');
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
   const rule = (sel: string) => css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
-  assert.match(css, /\.hero-card \{\s*display: grid; grid-template-columns: auto minmax\(0, 1fr\);/, 'two columns: portrait and text, no button column');
+  assert.match(css, /\.hero-card \{\s*display: grid; grid-template-columns: minmax\(0, 1fr\);/, 'text only (the portrait is on the doll under it), no button column');
   assert.match(rule('.hc-acts'), /grid-column: 1 \/ -1/, 'the row spans the card under the text');
   const ui = readFileSync(new URL('../src/jobs/ui.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(ui, /Job level cap|JL \$\{|Job level up/, 'no job-level chips or buttons (job milestones)');

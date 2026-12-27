@@ -1,4 +1,4 @@
-// Gear tab badge vs buttons (Todd, 705174a: "Upgrade!" flashed with nothing affordable).
+// Heroes tab badge vs buttons (Todd, 705174a: "Upgrade!" flashed with nothing affordable).
 // afford.ts is the one source for the badge, the panel buttons and Upgrade best.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

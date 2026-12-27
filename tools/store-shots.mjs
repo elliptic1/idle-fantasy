@@ -173,8 +173,8 @@ const SHOTS = {
   async gear(t, json, file) {
     const { c, p } = await open(t, json);
     await calm(p);
-    await p.evaluate(() => document.getElementById('gear').click());
-    await p.waitForTimeout(2500); await gotIt(p); await top(p); await p.waitForTimeout(500);
+    await p.evaluate(() => document.getElementById('heroes').click());
+    await p.waitForTimeout(2500); await gotIt(p); await p.evaluate(() => document.querySelector('.doll').scrollIntoView()); await p.waitForTimeout(500);
     await p.screenshot({ path: file }); await c.close();
   },
   async quests(t, json, file) {

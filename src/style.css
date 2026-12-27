@@ -339,14 +339,14 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 
 /* PixelTabBar: one window holding the tabs; the open page gets a gold highlight box. */
 /* Every tab is the same fixed grid (icon row, one-line label row) with no text autosizing in the bar
-   (Android WebView autosizes text per block), so all five tabs share one height, icon line and label
+   (Android WebView autosizes text per block), so all the tabs share one height, icon line and label
    baseline whatever their state. */
 .tabs {
-  pointer-events: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: var(--px);
+  pointer-events: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: var(--px);
   padding: var(--px);
   -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
-.tabs.has-quests { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tabs.has-quests { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .tab {
   position: relative; display: grid; grid-template-rows: calc(8 * var(--px)) 1.25em; justify-items: center; align-content: center;
   row-gap: calc(1.5 * var(--px)); min-width: 0; box-sizing: border-box;
@@ -369,7 +369,6 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 /* ---- the sheet: one big window between the HUD and the tab bar ------------------------------ */
 .scrim { position: absolute; inset: 0; z-index: 5; background: #0c0e24e6; }
 #game[data-panel="heroes"] .scrim { background: #0a1e18ee; }
-#game[data-panel="gear"] .scrim { background: #1e140aee; }
 #game[data-panel="map"] .scrim { background: #0a1224ee; }
 #game[data-panel="shop"] .scrim { background: #160c22ee; }
 #sheet {
@@ -379,7 +378,6 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 }
 #sheet[open] { display: flex; flex-direction: column; }
 #sheet[data-panel="heroes"] { --win: var(--win-green); border-image-source: var(--frame-green); }
-#sheet[data-panel="gear"] { --win: var(--win-gold); border-image-source: var(--frame-gold); }
 #sheet[data-panel="shop"] { --win: var(--win-purple); }
 .sheet-head {
   display: flex; justify-content: space-between; align-items: center; gap: calc(3 * var(--px));
@@ -390,13 +388,12 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .sheet-head h1 { display: flex; align-items: center; gap: calc(3 * var(--px)); font: 700 var(--fs-xl)/1 var(--font); color: var(--white); }
 .sheet-sub { color: var(--text-dim); font-size: var(--fs-s); }
 .sheet-sub:empty { display: none; }
-#sheet[data-panel="heroes"] .sheet-head h1::before, #sheet[data-panel="gear"] .sheet-head h1::before,
+#sheet[data-panel="heroes"] .sheet-head h1::before,
 #sheet[data-panel="map"] .sheet-head h1::before, #sheet[data-panel="shop"] .sheet-head h1::before,
 #sheet[data-panel="quests"] .sheet-head h1::before, #sheet[data-panel="settings"] .sheet-head h1::before {
   content: ''; flex: 0 0 auto; width: calc(10 * var(--px)); height: calc(10 * var(--px)); background: center / 100% 100% no-repeat; image-rendering: pixelated;
 }
 #sheet[data-panel="heroes"] .sheet-head h1::before { background-image: var(--icon-heroes); }
-#sheet[data-panel="gear"] .sheet-head h1::before { background-image: var(--icon-gear); }
 #sheet[data-panel="map"] .sheet-head h1::before { background-image: var(--icon-map); }
 #sheet[data-panel="shop"] .sheet-head h1::before { background-image: var(--icon-shop); }
 #sheet[data-panel="quests"] .sheet-head h1::before { background-image: var(--icon-quests); }
@@ -863,23 +860,21 @@ strong.tappable:hover { color: var(--gold-hi); }
 .icon-chip { gap: calc(1.5 * var(--px)); font-weight: 700; }
 .icon-chip .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
 .hero-card {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: calc(3 * var(--px));
+  display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: calc(3 * var(--px));
   padding: calc(3 * var(--px)); margin-bottom: calc(3 * var(--px));
   border: var(--px) solid var(--ink); background: #00000038; cursor: pointer;
   box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
   -webkit-tap-highlight-color: transparent;
 }
 .hero-card:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
-.hero-card .hc-face { width: calc(30 * var(--px)); height: calc(30 * var(--px)); align-self: start; }
+.hc-more { margin-left: auto; flex: none; font: 700 var(--fs-s)/1 var(--font); color: var(--gold-hi); }
 .hc-body { display: grid; gap: calc(1.5 * var(--px)); min-width: 0; }
 .hc-head { display: flex; align-items: baseline; gap: calc(3 * var(--px)); min-width: 0; }
 .hc-name { font: 700 var(--fs-l)/1.1 var(--font); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hc-lv { flex: none; font: 700 var(--fs-s)/1 var(--font); color: var(--xp); font-variant-numeric: tabular-nums; }
 /* KO (vitals.ts, 2026-12-11): greyed until revived, a small KO badge beside the level. */
-.hero-card.ko .hc-face, .hero-card.ko .hc-hp { filter: grayscale(1); opacity: 0.55; }
+.hero-card.ko .hc-hp { filter: grayscale(1); opacity: 0.55; }
 .hc-ko { flex: none; margin-left: 6px; padding: 1px 4px; font: 700 var(--fs-s)/1 var(--font); color: #f4eee2; background: #6a5a6a; border-radius: 2px; }
-.hc-job { display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
-.hc-jobname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hc-jobname { min-width: 0; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hc-hp .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
 .hc-hp { display: flex; align-items: center; gap: calc(2 * var(--px)); }
 .hc-hpbar { flex: 1; min-width: calc(14 * var(--px)); height: calc(4 * var(--px)); }
@@ -899,8 +894,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-next-words { display: grid; min-width: 0; line-height: 1.15; }
 .hc-next-k { font: 700 var(--fs-s)/1.15 var(--font); color: #a8acc8; }
 .hc-next-v { font: 700 var(--fs-s)/1.2 var(--font); color: var(--gold-hi); overflow-wrap: anywhere; }
-@container (max-width: 360px) { .hc-stats { grid-template-columns: repeat(2, auto); } }
-/* t397u: Gear paper doll (ui/gearDollView.ts). Hero tabs, then one hero with items where worn. */
+/* t397u: the paper doll on the Heroes screen (ui/gearDollView.ts). Hero tabs, the hero's card, then the items where worn. */
 .doll-wrap { margin-bottom: calc(3 * var(--px)); }
 .doll-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(2 * var(--px)); margin-bottom: calc(3 * var(--px)); }
 .doll-tab {
@@ -910,6 +904,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 }
 .doll-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doll-tab .portrait { width: calc(16 * var(--px)); height: calc(16 * var(--px)); }
+.doll-tab small { font: inherit; color: var(--xp); font-variant-numeric: tabular-nums; }
 .doll-tab.on { background: #ffd04a22; border-color: var(--gold); color: var(--gold-hi); }
 .doll-tab:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
 .doll {
@@ -920,8 +915,6 @@ strong.tappable:hover { color: var(--gold-hi); }
 }
 .doll-hero { display: grid; justify-items: center; align-content: center; gap: var(--px); text-align: center; min-width: 0; }
 .doll-hero .portrait { width: 100%; max-width: calc(40 * var(--px)); height: auto; aspect-ratio: 1; }
-.doll-name { font: 700 var(--fs-m)/1.1 var(--font); color: var(--white); }
-.doll-job { font: 700 var(--fs-xs)/1.1 var(--font); color: var(--gold-hi); }
 .doll-slot { display: grid; align-content: start; gap: calc(1.5 * var(--px)); min-width: 0; }
 .doll-pic {
   position: relative; display: grid; place-items: center; padding: calc(2 * var(--px)); aspect-ratio: 1;

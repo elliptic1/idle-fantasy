@@ -141,7 +141,7 @@ export function walkText(seconds: number) {
   return d === 1 ? '1 day’s walk' : `${d} days’ walk`;
 }
 
-/** The Gear screen's pointer to the next armory: "Tier 3 armory: Duskport, 2 days' walk". */
+/** The Heroes screen's pointer to the next armory: "Tier 3 armory: Duskport, 2 days' walk". */
 export function armoryHintText(next: Armory | null, walkSeconds: number) {
   if (!next) return { title: 'Every armory visited', detail: 'Tier 8 is the finest steel there is. Keep upgrading levels here.' };
   return {

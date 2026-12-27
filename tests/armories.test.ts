@@ -35,7 +35,7 @@ for (const seed of [7, 1337, 4242]) {
   });
 }
 
-test('a new party knows armory 1 and has bought nothing; tiers are not sold from the Gear screen', () => {
+test('a new party knows armory 1 and has bought nothing; tiers are not sold from the Heroes screen', () => {
   const g = E.newGame(0, 7);
   assert.deepEqual({ ...E.armoryState(g) }, { ...E.ARMORY_DEFAULTS, version: 1 });
   g.gold = 1e6; g.level = 6;
