@@ -1,5 +1,5 @@
 // Body plans: bugs, worms and snails. How to add one: docs/monsters.md.
-import { cyc, STEP, wv, type Body } from './kit';
+import { lunge, cyc, STEP, wv, type Body } from './kit';
 
 export const BUGS: Record<string, Body> = {
   // An eight-legged hunter: a big marked abdomen, a cluster of red eyes, fangs; it rears its forelegs to strike.
@@ -258,6 +258,50 @@ export const BUGS: Record<string, Body> = {
       b.line(hx - 1.8, hy + 2.8, hx - 0.4 - (act >= 2 ? 1 : 0), hy + 3.8, M.red, 2, 0.6);
       arm(0, M.A);
       if (act === 3) for (let i = 0; i < 5; i++) b.dot(-20.5 + i * 0.7, -17 + i * 2.8, M.white, 4, 1);
+    },
+  },
+
+  // A wasp: a pinched waist, a striped tail curling under to a long sting, wings a blur.
+  wasp: {
+    w: 34, h: 30, fast: 11,
+    draw(b, M, f, act) {
+      const cy = -15 + cyc(f / 2) * 1.4 - (act === 2 ? 3 : 0), dx = lunge(act, 2, 4), fl = Math.abs(cyc(f));
+      b.ell(6 + dx, cy - 6.5 - fl * 2, 7, 1.6 + fl * 1.4, M.white, { rim: false, bias: 0.2 });
+      const curl = act >= 2 ? 1 : 0;
+      const seg = curl ? [[5, 1.6, 3.6], [6.4, 5.4, 3.4], [4, 8.6, 2.7], [0.6, 10, 1.9]] : [[5.4, 1, 3.6], [8.4, 3.6, 3.4], [10, 6.8, 2.7], [10, 9.8, 1.8]];
+      seg.forEach(([x, y, r], i) => b.ell(x + dx, cy + y, r, r * 0.92, i % 2 ? M.dark : M.G));
+      const [tx, ty] = seg[3]; b.poly(curl ? [tx + dx, cy + ty - 1, tx - 6.5 + dx, cy + ty + 0.6, tx + dx, cy + ty + 1] : [tx - 0.9 + dx, cy + ty + 1, tx - 0.8 + dx, cy + ty + 4.6, tx + 0.9 + dx, cy + ty + 1], M.bone, 0.9);
+      for (let k = 0; k < 3; k++) { const x = -3 + k * 2.2 + dx; b.line(x, cy + 2, x - 1.8, cy + 5, M.dark, 1, 0.6); b.line(x - 1.8, cy + 5, x - 0.6, cy + 8 + cyc(f, k * 0.2) * 0.6, M.dark, 1, 0.5); }
+      b.ell(-1 + dx, cy, 4, 3.6, M.A);
+      b.ell(-1.4 + dx, cy - 1.6, 2.8, 1.4, M.B, { rim: false });
+      b.ell(-6 + dx, cy - 0.6, 3, 3, M.G);
+      b.ell(-7 + dx, cy - 1, 1.5, 2, M.eye); b.dot(-7.6 + dx, cy - 1.8, M.white, 4, 1);
+      b.line(-6 + dx, cy - 3, -9 + dx, cy - 6.4, M.dark, 1, 0.5); b.line(-5 + dx, cy - 3.2, -6.4 + dx, cy - 7, M.dark, 1, 0.5);
+      b.line(-8 + dx, cy + 1.4, -9.4 + dx, cy + 2.8, M.dark, 1, 0.6);
+      b.ell(3 + dx, cy - 7 - (1 - fl) * 2.4, 7.4, 1.6 + (1 - fl) * 1.4, M.white, { rim: false, bias: 0.3 });
+    },
+  },
+
+  // A fat caterpillar: a chain of soft rings with stubby feet that ripples along and rears up to spit.
+  caterpillar: {
+    w: 38,
+    draw(b, M, f, act) {
+      const n = 6, rear = act === 2 ? 7 : act === 3 ? 3 : 0;
+      for (let k = n; k >= 0; k--) {
+        const wave = act === 1 ? Math.max(0, cyc(f, -k / 5)) * 2.4 : (cyc(f, -k / 6) + 1) * 0.3;
+        const front = Math.max(0, 2.5 - k), x = -8 + k * 3.7 + (act === 2 ? front * 1.2 : act === 3 ? -front * 1.4 : 0), y = -4 - wave - rear * front / 2.5, r = k === 0 ? 4 : 3.9 - k * 0.18;
+        if (k > 0) for (const s of [-0.9, 0.9]) b.ell(x + s, y + 3.6, 0.9, 1.2, M.D);
+        b.ell(x, y, r, r, k % 2 ? M.B : M.A);
+        if (k > 0) { b.dot(x - 0.4, y - 0.6, M.G, 4, 2); b.line(x, y - r + 0.4, x + 0.6, y - r - 2.4, M.D, 2, 0.5); }
+        else {
+          b.ell(x - 1, y, 3.2, 3.2, M.A);
+          for (const s of [-1.6, 1.8]) { b.line(x + s, y - 3, x + s * 1.7, y - 6.4 + cyc(f) * 0.4, M.D, 2, 0.6); b.ell(x + s * 1.7, y - 6.6 + cyc(f) * 0.4, 0.9, 0.9, M.G); }
+          b.ell(x - 2.6, y - 0.8, 1.1, 1.4, M.white, { rim: false }); b.ell(x + 0.6, y - 0.8, 1.1, 1.4, M.white, { rim: false });
+          b.dot(x - 3, y - 0.8, M.dark, 0, 1); b.dot(x + 0.2, y - 0.8, M.dark, 0, 1);
+          if (act === 3) { b.ell(x - 2, y + 1.8, 1.3, 1, M.red, { rim: false }); for (let i = 0; i < 3; i++) b.ell(x - 5 - i * 1.7, y + 1.8 + i * 0.5, 1.2 - i * 0.2, 0.9, M.G, { rim: false }); }
+          else b.line(x - 2.8, y + 1.8, x - 0.4, y + 1.8, M.D, 0);
+        }
+      }
     },
   },
 };

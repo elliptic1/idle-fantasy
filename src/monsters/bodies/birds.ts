@@ -1,5 +1,5 @@
 // Body plans: birds. How to add one: docs/monsters.md.
-import { cyc, type Body } from './kit';
+import { lunge, eyeAt, cyc, type Body } from './kit';
 
 export const BIRDS: Record<string, Body> = {
   // A round night owl: a pale face disc, huge glowing eyes, ear tufts; wings flare wide to dive.
@@ -186,6 +186,81 @@ export const BIRDS: Record<string, Body> = {
       else b.line(hx - 2.8, hy + 2.2, hx - 1.3, hy + 2.3, M.dark, 0, 0.5);
       wing(M.A, -0.2 + dive, cy - 3.4, fl, 18);
       if (act === 2) for (let k = 0; k < 3; k++) b.line(hx - 6.4 - k * 1.8, hy + 0.8 - k * 1.2, hx - 6.4 - k * 1.8, hy + 3.4 + k * 1.2, M.white, 4, 0.5);
+    },
+  },
+
+  // A crow: a hunched black shape, a heavy bill, ragged wings; it hops, spreads and stabs.
+  crow: {
+    w: 36,
+    draw(b, M, f, act) {
+      const hop = act === 1 ? Math.max(0, cyc(f)) * 2.4 : act >= 2 ? 3 : 0, y = -hop, dx = lunge(act, 1.5, 3), nod = act === 0 ? cyc(f) * 0.7 : 0;
+      for (const x of [-0.5, 2.5]) { b.line(x + dx, -6 + y, x - 0.4 + dx, -0.6 + y, M.dark, 2, 0.7); b.line(x - 2.2 + dx, -0.4 + y, x + 1.4 + dx, -0.4 + y, M.dark, 2, 0.6); }
+      b.poly([6 + dx, -10 + y, 14 + dx, -5 + y, 13 + dx, -3.4 + y, 9.5 + dx, -3.8 + y, 4 + dx, -6 + y], M.dark, 0.4);
+      if (act >= 2) b.poly([4 + dx, -12 + y, 9 + dx, -23 + y, 11.5 + dx, -20 + y, 12.5 + dx, -16 + y, 11 + dx, -13 + y, 7 + dx, -9 + y], M.dark, 0.45);
+      b.ell(1.6 + dx, -9.4 + y, 6.4, 4.6, M.D);
+      b.ell(-3 + dx, -11 + y, 3.6, 3.8, M.D);
+      b.ell(-2.6 + dx, -9.6 + y, 3, 3, M.A, { rim: false });
+      for (let k = 0; k < 3; k++) b.poly([-5.6 + k * 1.6 + dx, -9 + y, -5.4 + k * 1.6 + dx, -5.8 + y, -3.8 + k * 1.6 + dx, -8.4 + y], M.dark, 0.6);
+      if (act >= 2) { b.poly([1 + dx, -12 + y, 1 + dx, -24 + y, 4 + dx, -22 + y, 6 + dx, -18 + y, 8 + dx, -14 + y, 5 + dx, -8 + y], M.D, 0.6); for (let k = 0; k < 3; k++) b.line(2 + k * 1.6 + dx, -20 + k * 2.4 + y, 3 + k + dx, -11 + y, M.G, 2, 0.5); }
+      else { b.poly([-1 + dx, -13 + y, 5 + dx, -12.4 + y, 11 + dx, -6 + y, 4 + dx, -5.6 + y, 0 + dx, -8 + y], M.dark, 0.55); for (let k = 0; k < 3; k++) b.line(1 + k * 2 + dx, -9 + k * 0.6 + y, 5 + k * 1.8 + dx, -6.4 + y, M.G, 2, 0.5); }
+      const hx = -6 + dx, hy = -15 + y + nod;
+      b.ell(hx, hy, 3.4, 3, M.D);
+      b.poly([hx + 1, hy - 2.4, hx + 4.6, hy - 4.4, hx + 3, hy - 0.4], M.dark, 0.6);
+      const gape = act >= 2 ? 1.4 : 0;
+      b.poly([hx - 2.4, hy - 1.4, hx - 8, hy + 1 - gape, hx - 2.4, hy + 0.8], M.bone, 0.5);
+      b.poly([hx - 2.4, hy + 0.6, hx - 7, hy + 1.6 + gape, hx - 2, hy + 1.8], M.bone, 0.25);
+      b.dot(hx - 1, hy - 0.8, M.eye, 4, 2);
+    },
+  },
+
+  // A strutting rooster: a tall red comb, a fountain of tail feathers and spurs it leaps up to use.
+  rooster: {
+    w: 36, h: 30,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, up = act === 3 ? -4 : 0, dx = lunge(act, 2, 2), nod = act === 0 ? cyc(f) * 0.6 : st * 0.8, y = up;
+      for (let k = 0; k < 5; k++) { const ex = 11 + k * 0.7 + dx, ey = -22 + k * 4 + cyc(f, k * 0.1) * 0.6 + y; b.limb(5 + dx, -10 + y, 9 + dx, (ey - 14) / 2 - 3 + y / 2, 1.2, k % 2 ? M.G : M.D); b.limb(9 + dx, (ey - 14) / 2 - 3 + y / 2, ex, ey, 1, k % 2 ? M.G : M.D); }
+      const kick = act === 3 ? -5 : 0;
+      for (const [x, p] of [[2.6, 1], [-0.6, -1]]) {
+        const fx = x + st * p * 2.4 + kick, fy = act === 3 ? -4 - (p + 1) : -0.4;
+        b.line(x + dx, -5 + y, fx + dx, fy, M.bone, 3, 0.8); b.line(fx - 2.4 + dx, fy, fx + 1 + dx, fy, M.bone, 3, 0.7); b.line(fx + dx, fy - 1.6, fx + 1.8 + dx, fy - 2.4, M.bone, 4, 0.5);
+      }
+      b.ell(1.4 + dx, -9 + y, 5.8, 4.8, M.A);
+      b.ell(-2.6 + dx, -10.4 + y, 3.8, 4.4, M.A);
+      b.poly([0 + dx, -12 + y, 6 + dx, -11 + y, 7.6 + dx, -7 + y, 2 + dx, -6.4 + y], M.D, 0.55);
+      const hx = -5 + dx, hy = -18.5 + y + nod;
+      b.limb(-3 + dx, -12 + y, hx + 0.4, hy + 1, 2.2, M.B);
+      for (let k = 0; k < 4; k++) b.poly([hx - 1.4 + k * 1.4, hy + 3, hx - 1.4 + k * 1.7, hy + 8, hx + k * 1.6, hy + 3.4], M.B, 0.7 - k * 0.1);
+      b.ell(hx, hy, 2.6, 2.5, M.B);
+      for (let k = 0; k < 4; k++) b.ell(hx - 1.8 + k * 1.4, hy - 3 - (k === 1 || k === 2 ? 0.8 : 0), 1, 1.6, M.red);
+      b.ell(hx - 1.8, hy + 3, 0.9, 1.7, M.red);
+      b.poly([hx - 2, hy - 0.8, hx - 5.6, hy + 0.5 + (act >= 2 ? -0.8 : 0), hx - 2, hy + 1], M.bone, 0.8);
+      if (act >= 2) b.poly([hx - 2, hy + 1, hx - 4.8, hy + 2.2, hx - 1.4, hy + 1.8], M.bone, 0.4);
+      eyeAt(b, M, hx - 0.8, hy - 0.4);
+    },
+  },
+
+  // A long-legged running bird: a feather-duster body, a bare neck like a question mark, a stamping kick.
+  strider: {
+    w: 34, h: 38,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, bob = act === 1 ? Math.abs(cyc(f)) : cyc(f) * 0.4, dx = lunge(act, 2, 1), y = -bob;
+      const leg = (x: number, p: number, m: number, kick: boolean) => {
+        const fx = kick ? -11 : x + st * p * 4.4, fy = kick ? -11 : -0.6 - Math.max(0, st * p) * 2;
+        const kx = kick ? -3 : x + 2 + st * p * 1.6, ky = kick ? -13 : -8;
+        b.limb(x + dx, -14 + y, kx + dx, ky, 1.3, m); b.limb(kx + dx, ky, fx + dx, fy, 0.75, m);
+        b.line(fx + dx, fy, fx - 3 + dx, fy + (kick ? -1.6 : 0), M.dark, 2, 0.9); b.line(fx + dx, fy, fx + 1.4 + dx, fy, M.dark, 2, 0.7);
+      };
+      leg(3.4, -1, M.D, false); 
+      for (let k = 0; k < 4; k++) b.ell(9 + dx + k * 0.6, -21 + k * 2 + y, 3, 1.5, k % 2 ? M.white : M.G);
+      b.ell(2.4 + dx, -17.5 + y, 7.4, 5.4, M.A);
+      for (let k = 0; k < 7; k++) b.ell(-1 + (k % 4) * 3 + dx, -18 + Math.floor(k / 4) * 3 + y, 2.2, 1.6, k % 2 ? M.D : M.A);
+      leg(0.6, 1, M.B, act === 3);
+      const hx = (act === 2 ? -3 : act === 3 ? -4 : -7) + dx, hy = -31.5 + y + (act === 3 ? 2 : 0);
+      b.limb(-3.4 + dx, -18 + y, -7 + dx, -21.5 + y, 1.3, M.B); b.limb(-7 + dx, -21.5 + y, -4.6 + dx, -26 + y, 1.05, M.B); b.limb(-4.6 + dx, -26 + y, hx + 0.8, hy + 1, 1, M.B);
+      b.ell(hx, hy, 2.4, 1.9, M.B);
+      for (let k = 0; k < 3; k++) b.line(hx + 1, hy - 1.4, hx + 2.6 + k, hy - 4.4 + k * 1.3, M.G, 3, 0.5);
+      b.poly([hx - 1.4, hy - 0.9, hx - 6.6, hy + 0.7, hx - 1.4, hy + 1.3], M.bone, 0.7);
+      eyeAt(b, M, hx - 0.8, hy - 0.4);
     },
   },
 };

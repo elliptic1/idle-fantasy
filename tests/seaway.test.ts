@@ -38,6 +38,6 @@ test('the ship sails round what lies dead ahead, and on to its goal', () => {
 test('only sea creatures out at sea', () => {
   const ctx = { sea: true, night: false, alt: 0, near: { sea: true } };
   for (const s of SPECIES) if (s.home !== HOME.Sea) assert.ok(!canSpawn(s, ctx) && !canSpawn(s, { ...ctx, night: true }), s.name);
-  const water = new Set(['fish', 'turtle', 'octo', 'jelly', 'ray', 'seahorse']);
+  const water = new Set(['fish', 'turtle', 'octo', 'jelly', 'ray', 'seahorse', 'squid', 'puffer', 'lobster', 'seal', 'nautilus']);
   for (const s of speciesOf(HOME.Sea)) assert.ok(s.special || (s.body ? water.has(s.body) : s.family === 6 || s.family === 7), `${s.name} looks like a sea creature`);
 });

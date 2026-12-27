@@ -1,5 +1,5 @@
 // Body plans: reptiles and toads. How to add one: docs/monsters.md.
-import { cyc, type Body } from './kit';
+import { lunge, eyeAt, cyc, type Body } from './kit';
 
 export const REPTILES: Record<string, Body> = {
   // A squat toad: bulging eyes, a pulsing throat, folded back legs; it hops to move and lashes its tongue.
@@ -206,6 +206,57 @@ export const REPTILES: Record<string, Body> = {
       const sx = -0.6 + lean, sy = -17.4 - br * 0.4, ex = (sx + hand[0]) / 2 + (thrust ? 0 : 0.6), ey = (sy + hand[1]) / 2 + 2;
       b.limb(sx, sy, ex, ey, 1.4, M.A); b.limb(ex, ey, hand[0], hand[1], 1.2, M.A); b.ell(hand[0], hand[1], 1.5, 1.4, M.A);
       if (thrust) for (let k = 0; k < 3; k++) b.line(-13 + k * 3, -12.4 + k * 0.6, -10.6 + k * 3, -12.4 + k * 0.6, M.white, 4, 0.4);
+    },
+  },
+
+  // A cobra: a stack of coils, a swaying neck and a spread hood with a marking on it.
+  cobra: {
+    w: 34, h: 30,
+    draw(b, M, f, act) {
+      const sw = cyc(f) * (act === 1 ? 2 : 1), dx = lunge(act, 3, 6), dy = act === 3 ? 6 : act === 2 ? -1 : 0;
+      b.limb(9, -2, 13.5, -1.2 + sw * 0.2, 1, M.A); b.limb(13.5, -1.2 + sw * 0.2, 15.4, -3.4, 0.6, M.D);
+      b.ell(2, -2.6, 9.6, 2.8, M.A); b.ell(2.4, -5.6, 7.4, 2.6, M.D); b.ell(2, -8, 5.4, 2.4, M.A);
+      for (let k = 0; k < 5; k++) b.dot(-5 + k * 3.4, -2.6 + (k % 2) * 0.8, M.G, 3, 2);
+      const hx = -2 + sw + dx, hy = -22 + dy;
+      b.limb(2, -9, 2.6 + dx * 0.3, -13 + dy * 0.4, 2.2, M.A); b.limb(2.6 + dx * 0.3, -13 + dy * 0.4, hx + 1, hy + 4, 2, M.A);
+      b.poly([hx - 3, hy - 1, hx - 6.6, hy + 3, hx - 5.4, hy + 8, hx - 0.4, hy + 11.6, hx + 4.6, hy + 8, hx + 6, hy + 3, hx + 2.6, hy - 1], M.A, (x) => 0.62 - (x - hx) * 0.05);
+      b.poly([hx - 2, hy + 1, hx - 3, hy + 6, hx - 0.4, hy + 10.6, hx + 2, hy + 6, hx + 1.2, hy + 1], M.B, 0.6);
+      for (let k = 0; k < 3; k++) b.line(hx - 2.2 + k * 0.3, hy + 4 + k * 2, hx + 1.4 - k * 0.3, hy + 4 + k * 2, M.D, 2, 0.4);
+      for (const s of [-4.4, 3.8]) b.ell(hx + s, hy + 4.4, 1, 1.4, M.G, { rim: false });
+      b.ell(hx - 1, hy - 0.4, 3.4, 2.6, M.A);
+      b.dot(hx - 2.8, hy - 1, M.eye, 4, 1); b.dot(hx + 0.6, hy - 1, M.eye, 4, 1);
+      if (act >= 2) { b.ell(hx - 1.6, hy + 1.6, 2, 1.6, M.red, { rim: false }); b.line(hx - 3, hy + 0.8, hx - 3, hy + 3, M.white, 4, 0.5); b.line(hx - 0.4, hy + 0.8, hx - 0.4, hy + 3, M.white, 4, 0.5); }
+      else if (Math.floor(f) % 2 === 0) { b.line(hx - 2, hy + 1.8, hx - 5, hy + 3, M.red, 3, 0.4); }
+    },
+  },
+
+  // A running two-legged lizard: a stiff tail, tiny arms, a big jaw and one sickle claw to a foot.
+  raptor: {
+    w: 42, h: 30,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, bob = act === 1 ? Math.abs(cyc(f, 0.25)) : cyc(f) * 0.4, dx = lunge(act, 2, 2), y = -bob + (act === 2 ? 2 : 0);
+      b.limb(5 + dx, -14 + y, 12 + dx, -15.5 + y + cyc(f) * 0.6, 1.8, M.A); b.limb(12 + dx, -15.5 + y + cyc(f) * 0.6, 18 + dx, -18 + y + cyc(f), 1, M.A);
+      const leg = (x: number, p: number, m: number) => {
+        const fx = x + st * p * 4 - 1.6, fy = -0.6 - Math.max(0, st * p) * 2;
+        b.limb(x + dx, -12 + y, x - 1.6 + dx + st * p, -7, 2.2, m); b.limb(x - 1.6 + dx + st * p, -7, x + 2 + dx + st * p * 2, -4, 1.1, m); b.limb(x + 2 + dx + st * p * 2, -4, fx + dx, fy, 0.9, m);
+        b.ell(fx - 1 + dx, fy, 2.2, 0.8, m); b.poly([fx - 2.4 + dx, fy - 0.4, fx - 3 + dx, fy - 3, fx - 1.2 + dx, fy - 0.8], M.bone, 0.9);
+      };
+      leg(4.6, -1, M.D);
+      b.ell(2 + dx, -14 + y, 6, 4.2, M.A);
+      b.ell(-2.4 + dx, -14.6 + y, 4, 3.6, M.A);
+      b.ell(-1 + dx, -12 + y, 4.6, 1.8, M.B, { rim: false });
+      for (let k = 0; k < 6; k++) b.line(-3 + k * 2.6 + dx, -18 + y + Math.abs(k - 1) * 0.35, -2.2 + k * 2.6 + dx, -15.4 + y, M.G, 2, 0.8);
+      leg(2, 1, M.A);
+      b.limb(-4.4 + dx, -13 + y, -6.4 + dx, -10.4 + y, 0.8, M.D); b.line(-6.4 + dx, -10.4 + y, -8.6 + dx, -11 + y + (act === 3 ? -2 : 0), M.bone, 4, 0.6);
+      const hx = -9 + dx, hy = -21 + y + (act === 3 ? 4 : 0), gape = act === 3 ? 0.6 : act === 2 ? 2.6 : 0.4;
+      b.limb(-4 + dx, -16 + y, hx + 1.6, hy + 1.4, 2, M.A);
+      b.poly([hx + 1.4, hy + 1, hx - 7, hy + 2 + gape, hx - 6.4, hy + 3.2 + gape, hx + 1, hy + 3.4], M.B, 0.45);
+      if (gape > 1) b.poly([hx, hy + 1.2, hx - 6, hy + 1.6, hx - 6, hy + 2 + gape], M.red, 0.2);
+      b.ell(hx, hy, 3.2, 2.6, M.A);
+      b.poly([hx - 0.6, hy - 2.2, hx - 7, hy - 0.4, hx - 7.4, hy + 1.6, hx, hy + 2], M.A, 0.6);
+      for (let k = 0; k < 4; k++) b.poly([hx - 6.8 + k * 1.6, hy + 1.5, hx - 6.4 + k * 1.6, hy + 2.8, hx - 5.8 + k * 1.6, hy + 1.5], M.white, 0.95);
+      b.poly([hx + 0.4, hy - 2, hx + 4.8, hy - 4.6, hx + 3, hy], M.G, 0.55);
+      eyeAt(b, M, hx - 1.2, hy - 0.8);
     },
   },
 };

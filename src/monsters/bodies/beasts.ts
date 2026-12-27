@@ -1,5 +1,5 @@
 // Body plans: beasts. How to add one: docs/monsters.md.
-import { cyc, STEP, wv, type Body } from './kit';
+import { lunge, eyeAt, legs, cyc, STEP, wv, type Body } from './kit';
 
 export const BEASTS: Record<string, Body> = {
   // A sleek big cat: pointed tufted ears, a long curling tail; it crouches, then pounces claws first.
@@ -301,6 +301,225 @@ export const BEASTS: Record<string, Body> = {
       b.dot(hx - 1.2, hy - 0.7, M.dark, 0, 1);
       b.line(hx - 2.6, hy - 1.9, hx + 0.4, hy - 1.5, M.D, 0, 0.6);
       wing(M.A, -2.6 + lean, by - 3.4 - up * 0.6, fl, 17);
+    },
+  },
+
+  // A fox: a white bib, black stockings and a brush of a tail as big as itself; it dives nose first.
+  fox: {
+    w: 40,
+    draw(b, M, f, act) {
+      const dx = lunge(act, 2, 4), by = -8.5 + (act === 2 ? 1.5 : act === 3 ? -1.5 : 0), sw = cyc(f) * 1.2;
+      b.limb(7 + dx, by, 12 + dx, by - 2 + sw * 0.4, 1.8, M.A);
+      b.ell(14 + dx, by - 5 + sw * 0.6, 3, 4.6, M.A);
+      b.ell(14.6 + dx, by - 9 + sw, 1.9, 2.4, M.white);
+      legs(b, M, true, 7 + dx, -3.5 + dx, by + 1, 1, f, act, M.dark);
+      b.ell(2 + dx, by, 7.5, 3.4, M.A);
+      b.ell(-4 + dx, by - 0.4, 3.8, 3.8, M.A);
+      b.ell(-5.6 + dx, by + 1, 2.2, 2.8, M.white, { rim: false });
+      legs(b, M, false, 7 + dx, -3.5 + dx, by + 1, 1.1, f, act, M.dark);
+      const hx = -8 + dx, hy = by - 5.5 + (act === 3 ? 2 : 0);
+      b.poly([hx - 1.6, hy - 1.6, hx - 1.8, hy - 7, hx + 1, hy - 2.4], M.D, 0.35);
+      b.poly([hx + 0.6, hy - 1.8, hx + 2.4, hy - 6.6, hx + 3.4, hy - 0.8], M.A, 0.6);
+      b.ell(hx, hy, 3.6, 2.9, M.A);
+      b.poly([hx - 2, hy - 1.4, hx - 7, hy + 1.4, hx - 1.6, hy + 2.6], M.A, 0.6);
+      b.poly([hx - 1.4, hy + 0.8, hx - 6.4, hy + 1.6, hx - 1, hy + 2.8], M.white, 0.7);
+      b.dot(hx - 6.8, hy + 1, M.dark, 0, 2);
+      eyeAt(b, M, hx - 1.6, hy - 0.8);
+      if (act === 3) b.poly([hx - 5.4, hy + 2.2, hx - 1.4, hy + 2.8, hx - 4.6, hy + 4.4], M.red, 0.2);
+    },
+  },
+
+  // A tall stag: slim legs, a proud neck and a branching rack that it lowers to charge.
+  stag: {
+    w: 40, h: 38,
+    draw(b, M, f, act) {
+      const dx = lunge(act, 2, 2), by = -14, br = cyc(f) * 0.3;
+      legs(b, M, true, 7.5 + dx, -3.5 + dx, by + 2, 1, f, act, M.dark);
+      b.ell(2 + dx, by - br, 8, 4, M.A);
+      b.ell(2.5 + dx, by + 2.2, 5.5, 1.5, M.B, { rim: false });
+      b.ell(-4 + dx, by - 0.6 - br, 4, 4.2, M.A);
+      b.poly([9 + dx, by - 3, 12 + dx, by - 4.6, 10.6 + dx, by], M.white, 0.7);
+      for (let k = 0; k < 5; k++) b.dot(-0.5 + k * 1.9 + dx, by - 2.4 + (k % 2) * 1.5, M.B, 4, 1);
+      legs(b, M, false, 7.5 + dx, -3.5 + dx, by + 2, 1.15, f, act, M.dark);
+      const low = act === 3, hx = low ? -11 : act === 2 ? -5 : -8.5, hy = low ? by - 1 : act === 2 ? by - 11 : by - 9 + br;
+      b.limb(-5 + dx, by - 2, hx + 1.4, hy + 1, 2, M.A);
+      // The rack: two beams with tines, swept forward on the charge.
+      const antler = (ox: number, m: number) => {
+        const tx = low ? -6 : 3.5, ty = low ? -5 : -10;
+        const mx = hx + ox + tx * 0.45 + (low ? 0 : 1), my = hy - 2 + ty * 0.5;
+        b.limb(hx + ox, hy - 2, mx, my, 0.75, m); b.limb(mx, my, hx + ox + tx, hy - 2 + ty, 0.6, m);
+        b.limb(mx, my, mx - (low ? 3.6 : 3.4), my - (low ? 0.4 : 2.6), 0.55, m);
+        b.limb((mx + hx + ox + tx) / 2, (my + hy - 2 + ty) / 2, (mx + hx + ox + tx) / 2 - 2.8, (my + hy - 2 + ty) / 2 - 2.6, 0.5, m);
+      };
+      antler(1.8, M.D); 
+      b.ell(hx, hy, 2.6, 2.2, M.A);
+      b.poly([hx - 1.6, hy - 1.2, hx - 5.6, hy + 1.2, hx - 5, hy + 2.6, hx - 0.6, hy + 2], M.A, 0.55);
+      b.poly([hx + 1.6, hy - 0.8, hx + 5, hy - 1.6, hx + 2, hy + 1], M.D, 0.5);
+      b.dot(hx - 5.4, hy + 1.6, M.dark, 0, 2);
+      eyeAt(b, M, hx - 1.4, hy - 0.4);
+      antler(0, M.bone);
+    },
+  },
+
+  // A long-eared hare that travels in bounds and kicks with both hind feet.
+  hare: {
+    w: 30,
+    draw(b, M, f, act) {
+      const hop = act === 1 ? Math.max(0, cyc(f)) * 4 : act === 3 ? 4 : 0, y = -hop, dx = lunge(act, 2, 3);
+      const twitch = act === 0 ? cyc(f) * 0.8 : 0, reach = hop > 1 ? 3 : 0;
+      b.ell(8 + dx, -6 + y, 2, 2, M.white);
+      b.limb(4 + dx, -4 + y, 5 + dx + reach, -0.8 + y * 0.5, 1.2, M.D);
+      b.limb(-3 + dx, -5 + y, -4 + dx - reach, -0.8 + y * 0.6, 0.9, M.D);
+      b.ell(2.5 + dx, -6 + y, 5.4, 4.6, M.A);
+      b.ell(-2 + dx, -7 + y, 3.6, 3.6, M.A);
+      b.ell(-2.6 + dx, -5.4 + y, 2.2, 2.6, M.B, { rim: false });
+      b.ell(4.4 + dx, -4 + y, 3.2, 2.8, M.A);
+      b.ell(2.4 + dx + reach, -0.9 + y * 0.6, 3.2, 0.9, M.B);
+      b.limb(-2.6 + dx, -4.6 + y, -3.6 + dx - reach, -0.8 + y * 0.6, 0.9, M.A);
+      const hx = -5 + dx, hy = -11.5 + y, flat = act >= 2 ? 1 : 0;
+      for (const [o, m] of [[1.8, M.D], [0, M.A]]) {
+        const tx = hx + o + 1 + flat * 5 + twitch * (o ? -0.5 : 1), ty = hy - 10 + flat * 4;
+        b.limb(hx + o, hy - 1.6, (hx + o + tx) / 2, (hy + ty) / 2, 1.1, m); b.limb((hx + o + tx) / 2, (hy + ty) / 2, tx, ty, 1.25, m);
+        if (!o) b.line(hx + o + 0.2, hy - 3, tx, ty + 1, M.G, 2, 0.6);
+      }
+      b.ell(hx, hy, 3.3, 2.8, M.A);
+      b.ell(hx - 2, hy + 1, 1.8, 1.4, M.B);
+      b.dot(hx - 3.6, hy + 0.3, M.red, 3, 1);
+      b.rect(hx - 3, hy + 2, 1, 1.4, M.white, 4);
+      eyeAt(b, M, hx - 1, hy - 0.8);
+    },
+  },
+
+  // A long-armed monkey: a pale face, a curling tail, and always something in its hand to throw.
+  monkey: {
+    w: 34, h: 30,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, bob = act === 0 ? cyc(f) * 0.5 : Math.abs(st), dx = act === 2 ? 1.5 : act === 3 ? -2 : 0, y = -bob;
+      b.limb(4 + dx, -7 + y, 9 + dx, -6 + y, 0.9, M.D); b.limb(9 + dx, -6 + y, 12 + dx, -11 + y, 0.8, M.D);
+      b.limb(12 + dx, -11 + y, 9.6 + dx, -14.5 + y, 0.7, M.D); b.limb(9.6 + dx, -14.5 + y, 8.4 + dx, -12 + y, 0.6, M.D);
+      for (const s of [1, -1]) {
+        const fx = (s > 0 ? 3.5 : -2.5) + st * s * 2;
+        b.limb(1.5 * s + dx, -6 + y, s * 4 + dx, -3.6, 1.4, s > 0 ? M.D : M.A); b.limb(s * 4 + dx, -3.6, fx + dx, -0.8, 1.1, s > 0 ? M.D : M.A);
+        b.ell(fx - 0.8 + dx, -0.7, 1.9, 0.8, M.B);
+      }
+      b.limb(3 + dx, -13 + y, 6.5 + dx, -7 + y - st, 1.2, M.D); b.ell(6.8 + dx, -6 + y - st, 1.3, 1.2, M.B);
+      b.ell(0.6 + dx, -9.5 + y, 4.4, 5.4, M.A);
+      b.ell(-0.6 + dx, -8.6 + y, 2.8, 3.8, M.B, { rim: false });
+      const ax = act === 2 ? 5 : act === 3 ? -13 : -7, ay = act === 2 ? -26 : act === 3 ? -15 : -8 + st;
+      b.limb(-2.4 + dx, -13 + y, (ax - 2.4) / 2 - (act ? 0 : 1.6), (ay - 13) / 2 + y + 0.5, 1.3, M.A); b.limb((ax - 2.4) / 2 - (act ? 0 : 1.6), (ay - 13) / 2 + y + 0.5, ax, ay + y, 1.1, M.A);
+      b.ell(ax, ay + y, 1.4, 1.3, M.B);
+      if (act !== 3) b.ell(ax - 0.8, ay - 2 + y, 1.9, 1.9, M.G); else for (let i = 0; i < 3; i++) b.dot(ax - 1.6 - i, ay - 3 + i * 2.4, M.G, 4, 1);
+      const hx = -1 + dx, hy = -18.5 + y;
+      for (const s of [-1, 1]) { b.ell(hx + s * 4.4, hy, 1.7, 1.9, M.A); b.ell(hx + s * 4.4, hy, 0.9, 1.1, M.B, { rim: false }); }
+      b.ell(hx, hy, 4.4, 4, M.A);
+      b.ell(hx - 0.8, hy + 0.2, 3.1, 2.3, M.B, { rim: false }); b.ell(hx - 1, hy + 2.2, 2.6, 1.7, M.B);
+      b.dot(hx - 2.4, hy - 0.4, M.dark, 0, 1); b.dot(hx + 0.6, hy - 0.4, M.dark, 0, 1);
+      if (act >= 2) b.ell(hx - 1, hy + 2.4, 1.6, 1.1, M.red, { rim: false }); else b.line(hx - 2.4, hy + 2.6, hx + 0.6, hy + 2.6, M.D, 0);
+    },
+  },
+
+  // A hedgehog under a dome of quills; it bristles, then rolls at you as a ball of spikes.
+  hedgehog: {
+    w: 30,
+    draw(b, M, f, act) {
+      const quills = (cx: number, cy: number, rx: number, ry: number, a0: number, a1: number, n: number, len: number) => {
+        for (let k = 0; k < n; k++) {
+          const a = a0 + (a1 - a0) * k / (n - 1), c = Math.cos(a), s = Math.sin(a), px = -s * 1.1, py = c * 1.1;
+          b.poly([cx + c * rx * 0.8 + px, cy + s * ry * 0.8 + py, cx + c * (rx + len), cy + s * (ry + len), cx + c * rx * 0.8 - px, cy + s * ry * 0.8 - py], k % 2 ? M.D : M.G, 0.55);
+        }
+      };
+      if (act === 3) {
+        quills(-3, -7.5, 5.6, 5.6, f, f + Math.PI * 2 * 11 / 12, 12, 2.6);
+        b.ell(-3, -7.5, 5.8, 5.8, M.D);
+        for (let k = 0; k < 8; k++) { const a = f + k * 0.8; b.line(-3 + Math.cos(a) * 2, -7.5 + Math.sin(a) * 2, -3 + Math.cos(a) * 4.6, -7.5 + Math.sin(a) * 4.6, M.B, 3, 0.5); }
+        for (let k = 0; k < 3; k++) b.line(6 + k, -4 - k * 3, 10 + k, -4 - k * 3, M.white, 4, 0.4);
+        return;
+      }
+      const st = act === 1 ? cyc(f) : 0, bris = act === 2 ? 2 : 0, br = act === 0 ? cyc(f) * 0.4 : 0;
+      for (const [x, p] of [[-3, 1], [4.5, -1]]) b.ell(x + st * p * 1.4, -0.8, 1.6, 0.9, M.B);
+      quills(2, -5.5, 7, 6, Math.PI, Math.PI * 2.05, 11, 2.2 + bris + br);
+      b.ell(2, -5.5, 7.4, 5.4, M.D);
+      for (let k = 0; k < 11; k++) { const x = -3 + (k % 4) * 3 + (k > 3 && k < 8 ? 1.4 : 0), y = -9.4 + Math.floor(k / 4) * 2.6; b.line(x, y, x + 1.4, y - 1.8 - bris * 0.4, k % 3 ? M.A : M.G, 3, 0.5); }
+      b.ell(-5.6, -4.6, 3.6, 3, M.B);
+      b.poly([-7, -6, -11.8, -3.6 + br * 0.5, -7, -2.6], M.B, 0.6);
+      b.ell(-11.6, -3.8 + br * 0.5, 0.9, 0.8, M.dark);
+      b.ell(-4, -7.6, 1.4, 1.4, M.B);
+      eyeAt(b, M, -7, -5.2);
+    },
+  },
+
+  // A mole half out of its hill: a velvet barrel, a pink star of a nose, and shovel hands.
+  mole: {
+    w: 34,
+    draw(b, M, f, act) {
+      const up = act === 2 ? -2 : act === 3 ? 2 : act === 1 ? cyc(f) * 1 : cyc(f) * 0.5, dx = act === 3 ? -3 : 0;
+      b.ell(1 + dx, -9 - up, 6.4, 8.4, M.A);
+      b.ell(0 + dx, -7 - up, 4, 5.4, M.B, { rim: false, bias: -0.05 });
+      const hx = -2.4 + dx, hy = -14 - up;
+      b.ell(hx, hy, 4.6, 4, M.A);
+      b.poly([hx - 2.6, hy - 1.8, hx - 8, hy + 0.8, hx - 2, hy + 2.6], M.A, 0.6);
+      for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + f * 0.3; b.line(hx - 8, hy + 0.8, hx - 8 + Math.cos(a) * 1.9, hy + 0.8 + Math.sin(a) * 1.9, M.red, 4, 0.7); }
+      b.line(hx - 1.8, hy - 1, hx - 0.4, hy - 1.4, M.dark, 0, 0.6);
+      b.rect(hx - 4.6, hy + 2, 1.2, 1.6, M.white, 4);
+      const hand = (x: number, y: number, s: number, m: number) => {
+        b.ell(x, y, 2.6, 2.2, m);
+        for (let k = -1; k <= 1; k++) b.poly([x - 1.6 * s + k * 0.2, y + k * 1.5 - 0.7, x - 5 * s, y + k * 2.1 - (act === 2 ? 2 : 0), x - 1.6 * s, y + k * 1.5 + 0.7], M.bone, 0.75);
+      };
+      const lift = act === 2 ? -9 : act === 3 ? 1 : 0, dig = act === 1 ? cyc(f, 0.25) * 2 : 0;
+      b.limb(5 + dx, -9 - up, 8.4, -7 + lift + dig, 1.5, M.D); hand(9, -6 + lift + dig, -1, M.B);
+      b.limb(-3 + dx, -9 - up, -7.4 + dx, -6 + lift - dig, 1.6, M.A); hand(-8.4 + dx, -5.4 + lift - dig, 1, M.B);
+      // The molehill, crumbling.
+      b.ell(1, -0.6, 11.5, 3.2, M.dark, { bias: 0.25 });
+      for (let k = 0; k < 7; k++) b.ell(-8 + k * 3, -2.4 - (k % 2) * 0.8, 1.5, 1.1, M.dark, { bias: 0.35 });
+      if (act === 3) for (let k = 0; k < 4; k++) b.dot(-10 - k * 1.4, -4 - k * 2, M.dark, 3, 2);
+    },
+  },
+
+  // A bull all shoulder: a small low head, wide horns, a ring in its nose; it paws, then charges.
+  bull: {
+    w: 42, h: 30,
+    draw(b, M, f, act) {
+      const dx = lunge(act, 2.5, 3), br = cyc(f) * 0.35, sw = cyc(f, 0.25) * 1.4;
+      b.limb(11 + dx, -14, 13.4 + dx + sw * 0.4, -8, 0.6, M.D); b.ell(13.6 + dx + sw * 0.6, -7, 1.2, 1.8, M.dark);
+      legs(b, M, true, 8.5 + dx, -4 + dx, -8, 1.6, f, act, M.dark);
+      b.ell(5 + dx, -13, 7.4, 5, M.A);
+      b.ell(-3 + dx, -15 - br, 7.2, 6.8 + br, M.A);
+      b.ell(-2 + dx, -20.4 - br, 4.4, 2.6, M.D);
+      b.ell(1 + dx, -9.4, 7, 1.8, M.D, { rim: false });
+      legs(b, M, false, 8.5 + dx, -4 + dx, -8, 1.8, f, act, M.dark);
+      const hx = -11 + dx, hy = act === 3 ? -9 : act === 2 ? -16 : -13 + br;
+      b.limb(hx + 1.6, hy - 2.4, hx + 4.6, hy - 5.4, 1, M.bone); b.limb(hx + 4.6, hy - 5.4, hx + 3.4, hy - 9, 0.7, M.bone);
+      b.ell(hx, hy, 3.8, 3.6, M.D);
+      b.ell(hx - 2.6, hy + 2, 2.8, 2.2, M.B);
+      b.dot(hx - 4.4, hy + 1.6, M.dark, 0, 1); b.dot(hx - 2.8, hy + 1.8, M.dark, 0, 1);
+      b.line(hx - 4.4, hy + 3.8, hx - 2.6, hy + 4.6, M.G, 4, 0.6);
+      b.limb(hx - 1.6, hy - 2.6, hx - 4.8, hy - 4.8, 1.1, M.bone); b.limb(hx - 4.8, hy - 4.8, hx - 5, hy - 8.6, 0.75, M.bone);
+      eyeAt(b, M, hx - 1.4, hy - 0.6);
+      if (act === 2) for (let k = 0; k < 3; k++) b.ell(hx - 6 - k * 1.6, hy + 2 - k, 1 + k * 0.3, 0.8, M.white, { rim: false });
+    },
+  },
+
+  // A rat: round ears, a humped back, a bald whip of a tail, and front teeth it is proud of.
+  rat: {
+    w: 36,
+    draw(b, M, f, act) {
+      const dx = lunge(act, 2, 4), rear = act === 2 ? 4 : act === 3 ? 1 : 0, sw = cyc(f) * 1.6;
+      let px = 8 + dx, py = -4;
+      for (let k = 1; k <= 5; k++) { const nx = 8 + dx + k * 1.8, ny = -4 + Math.sin(k * 1.2 + f * Math.PI / 2) * 1.8 - k * 0.4; b.limb(px, py, nx, ny, 0.9 - k * 0.1, M.B); px = nx; py = ny; }
+      legs(b, M, true, 5 + dx, -3 + dx, -3.6, 0.9, f, act, M.B);
+      b.ell(3 + dx, -6.4, 6.4, 5, M.A);
+      b.ell(-2 + dx, -6 - rear * 0.6, 4.6, 3.8, M.A);
+      for (let k = 0; k < 5; k++) b.line(-1 + k * 2 + dx, -10.4 + Math.abs(k - 2) * 0.6, 0.4 + k * 2 + dx, -11.6 + Math.abs(k - 2) * 0.6, M.D, 1, 0.5);
+      legs(b, M, false, 5 + dx, -3 + dx, -3.6, 1, f, act, M.B);
+      const hx = -7 + dx, hy = -7.5 - rear;
+      b.ell(hx + 2.8, hy - 3.6, 2.3, 2.5, M.D); 
+      b.ell(hx, hy, 3.6, 3, M.A);
+      b.poly([hx - 1.6, hy - 2, hx - 6.4, hy + 1.4, hx - 1, hy + 2.6], M.A, 0.55);
+      b.ell(hx + 0.6, hy - 3.2, 2.3, 2.5, M.A); b.ell(hx + 0.5, hy - 3.1, 1.4, 1.6, M.B, { rim: false });
+      b.ell(hx - 6.2, hy + 1.2, 0.9, 0.8, M.red);
+      b.rect(hx - 5, hy + 2, 1.4, act === 3 ? 3 : 1.8, M.white, 4);
+      b.line(hx - 4.6, hy + 1, hx - 7.6, hy - 1 + sw * 0.2, M.white, 3, 0.3); b.line(hx - 4.6, hy + 1.4, hx - 8, hy + 2.6, M.white, 3, 0.3);
+      eyeAt(b, M, hx - 1.6, hy - 0.8);
     },
   },
 };

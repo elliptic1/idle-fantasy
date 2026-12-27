@@ -83,7 +83,8 @@ function surface(o: Op, x: number, y: number): { s: number; z: number } | null {
 }
 
 /** Designs the mirror test below misjudges: an outstretched arm or a held weapon, or a head turned aside. By body id or archetype number. */
-export const FRONTAL: Record<string, boolean> = { 13: true, scarecrow: true, urchin: true, skeleton: true, cyclops: true, beholder: true, yeti: true, reaper: true, octo: true, penguin: false };
+export const FRONTAL: Record<string, boolean> = { 13: true, scarecrow: true, urchin: true, skeleton: true, cyclops: true, beholder: true, yeti: true, reaper: true, octo: true, penguin: false,
+  hedgehog: false, mole: false, puffer: false, skull: true, armor: true, monkey: true };
 
 /** Is the drawing much the same mirrored about its middle: drawn from the front, not in profile? */
 export function looksFrontal(b: Pix) {

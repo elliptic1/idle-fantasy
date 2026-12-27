@@ -1,5 +1,5 @@
 // Body plans: ghosts and undead. How to add one: docs/monsters.md.
-import { cyc, type Body } from './kit';
+import { lunge, cyc, type Body } from './kit';
 
 export const UNDEAD: Record<string, Body> = {
   // A drifting sheet of a ghost: hollow eyes, a moaning mouth, a wavy hem; it swoops with its arms out.
@@ -130,6 +130,46 @@ export const UNDEAD: Record<string, Body> = {
       // Mist where the robe ends.
       for (let i = 0; i < 6; i++) b.dot(-8 + i * 3.4 + Math.sin(f * 1.5 + i * 2) * 1.2, -0.8 - (i % 3) * 1.1, M.G, 2, 1);
       if (act === 3) for (let i = 0; i < 5; i++) b.dot(-21 + i * 0.6, -14 + i * 2, M.white, 4, 1);
+    },
+  },
+
+  // A skull with nobody attached: it floats in a cold flame, chattering, and bites.
+  skull: {
+    h: 30,
+    draw(b, M, f, act, r) {
+      const cy = -15 + cyc(f / 2) * 1.4, dx = lunge(act, 2, 5), gape = act === 2 ? 4 : act === 3 ? 0.4 : 1.2 + (act === 1 ? Math.abs(cyc(f)) * 1.4 : cyc(f) * 0.5);
+      for (let k = 0; k < 6; k++) { const x = -4 + k * 2.6 + dx, t = 5 + ((k * 2 + Math.floor(f)) % 4) * 1.5; b.poly([x - 2.2, cy - 2, x + 2 + cyc(f, k * 0.2), cy - 4 - t, x + 2.6, cy - 1], M.G, 0.5 + (k % 2) * 0.2); }
+      b.poly([4 + dx, cy - 3, 12 + dx, cy - 1 + cyc(f), 7 + dx, cy + 1, 11 + dx, cy + 4 + cyc(f, 0.3), 3 + dx, cy + 4], M.G, 0.55);
+      b.ell(-1 + dx, cy + 5.2 + gape, 4.2, 2.2, M.B, { bias: -0.15 });
+      if (gape > 1) b.ell(-1.4 + dx, cy + 4 + gape / 2, 3.4, gape / 2 + 0.6, M.dark, { rim: false });
+      b.ell(0 + dx, cy - 1, 7, 6.2, M.B);
+      b.ell(-2 + dx, cy + 3, 4.6, 2.6, M.B);
+      for (const x of [-4, 0.8]) { b.ell(x + dx, cy, 2, 2.2, M.dark, { rim: false }); b.ell(x - 0.2 + dx, cy + 0.2, 0.9, 1, M.G, { rim: false, bias: 0.4 }); }
+      b.poly([-2 + dx, cy + 1.4, -2.8 + dx, cy + 3.2, -1 + dx, cy + 3.2], M.dark, 0.1);
+      for (let k = 0; k < 5; k++) { b.rect(-5 + k * 1.7 + dx, cy + 4.6, 1.2, 1.6, M.white, 4); if (gape > 1) b.rect(-4.4 + k * 1.6 + dx, cy + 3.8 + gape, 1.1, 1.3, M.white, 3); }
+      b.line(2.4 + dx, cy - 6.4, 3.6 + dx, cy - 4, M.A, 1, 0.4); b.line(3.6 + dx, cy - 4, 2.6 + dx, cy - 2.6, M.A, 1, 0.4);
+      void r;
+    },
+  },
+
+  // A suit of armour with only a glow inside: plume, shield and a sword it swings from the shoulder.
+  armor: {
+    w: 38, h: 36,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, y = act === 0 ? cyc(f) * 0.4 : -Math.abs(st) * 0.6, dx = lunge(act, 1.5, 2.5);
+      for (const [x, p, m] of [[3, 1, M.D], [-2.6, -1, M.A]]) { const fx = x + st * p * 2; b.limb(x + dx, -11, fx + dx, -5.6, 2, m); b.limb(fx + dx, -5.6, fx + dx, -1.6, 1.7, M.metal); b.ell(fx - 0.9 + dx, -0.9, 2.6, 1.1, m); }
+      const swx = act === 2 ? 7 : act === 3 ? -9 : 6.6, swy = act === 2 ? -27 : act === 3 ? -14 : -12 + y, tipx = act === 2 ? 14 : act === 3 ? -18.4 : 11, tipy = act === 2 ? -34 : act === 3 ? -8 : -24 + y;
+      if (act !== 3) { b.limb(4.6 + dx, -19 + y, swx, swy, 1.5, M.D); b.line(swx, swy, tipx, tipy, M.metal, 3, 1.6); b.line(swx - 1.8, swy - 2.4, swx + 2.6, swy - 0.4, M.G, 3, 0.9); b.ell(swx, swy, 1.4, 1.4, M.metal); }
+      b.poly([-5 + dx, -21 + y, 5 + dx, -21 + y, 4 + dx, -12 + y, 5.4 + dx, -8.6 + y, -5 + dx, -8.6 + y, -4 + dx, -12 + y], M.A, (x) => 0.66 - (x - dx) * 0.05);
+      b.line(-0.6 + dx, -20.6 + y, -0.6 + dx, -13 + y, M.B, 4, 0.6); b.line(-4.2 + dx, -12 + y, 4.2 + dx, -12 + y, M.G, 2, 1);
+      for (const s of [-5.4, 5.2]) b.ell(s + dx, -20 + y, 2.8, 2.4, M.metal);
+      const hx = -0.6 + dx, hy = -26.4 + y;
+      b.poly([hx + 0.4, hy - 4, hx + 3, hy - 8, hx + 7.4, hy - 6 + cyc(f) * 0.8, hx + 8, hy - 1 + cyc(f), hx + 4, hy - 3], M.G, 0.5);
+      b.ell(hx, hy, 4, 4.4, M.metal); b.poly([hx - 4, hy - 0.4, hx - 4.8, hy + 2, hx - 1, hy + 4.4, hx + 3.6, hy + 3, hx + 3.8, hy - 0.4], M.metal, 0.4);
+      b.poly([hx - 4.6, hy - 1, hx + 2.4, hy - 1.2, hx + 2.4, hy + 0.6, hx - 4.6, hy + 0.8], M.dark, 0);
+      for (const x of [-3, 0.4]) b.ell(hx + x, hy - 0.2, 0.9, 0.7, M.eye, { rim: false, bias: 0.5 });
+      if (act === 3) { b.limb(-5 + dx, -19 + y, swx, swy, 1.6, M.A); b.line(swx, swy, tipx, tipy, M.metal, 3, 1.7); b.line(swx - 0.6, swy - 2.4, swx + 0.4, swy + 2, M.G, 3, 0.9); for (let k = 0; k < 3; k++) b.line(-12 - k * 2, -22 + k * 3, -15 - k * 1.2, -15 + k * 2, M.white, 4, 0.4); }
+      else { b.limb(-5.4 + dx, -19 + y, -8 + dx, -14 + y, 1.5, M.A); b.poly([-12 + dx, -19 + y, -5.4 + dx, -19 + y, -5.4 + dx, -13 + y, -8.6 + dx, -8 + y, -12 + dx, -13 + y], M.A, 0.7); b.poly([-10.4 + dx, -17.4 + y, -7 + dx, -17.4 + y, -8.6 + dx, -11 + y], M.G, 0.6); }
     },
   },
 };

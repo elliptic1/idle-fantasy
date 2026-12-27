@@ -53,6 +53,7 @@ function sweep(fn: (s: Species, home: number, palette: number, ctx: SpawnCtx, fa
 
 test('variety roster: 30+ new species with unique ids and names, render data, and a spread of categories', () => {
   assert.ok(VARIETY.length >= 30, `${VARIETY.length} new species`);
+  assert.ok(SPECIES.length >= 384, `${SPECIES.length} species (Todd 2026-12-27: 384)`);
   assert.equal(new Set(SPECIES.map(s => s.id)).size, SPECIES.length, 'ids unique');
   assert.equal(new Set(SPECIES.map(s => s.name)).size, SPECIES.length, 'names unique');
   for (const s of VARIETY) {

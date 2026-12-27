@@ -1,5 +1,5 @@
 // Body plans: giants and living stone. How to add one: docs/monsters.md.
-import { cyc, type Body } from './kit';
+import { lunge, cyc, type Body } from './kit';
 
 export const GIANTS: Record<string, Body> = {
   // A living heap of stone: a hunched boulder torso split by glowing seams, a small head sunk between
@@ -170,6 +170,82 @@ export const GIANTS: Record<string, Body> = {
       else if (slam) arm(-1.6 + lean, -20.4, rock[0] + 1, rock[1] - 4, M.A, 2.1);
       else arm(-1, -20.4, -8.4 + st * 1.4, -3.4, M.A, 2.1);
       if (slam) { for (let k = 0; k < 6; k++) b.dot(-20.4 + k * 2.3, -0.8 - (k % 3) * 2.2, M.metal, 3, 1); b.line(-19, -0.4, -10, -0.4, M.dark, 0, 0.5); }
+    },
+  },
+
+  // A gargoyle: a horned stone imp crouched on its knuckles under folded wings, until it is not.
+  gargoyle: {
+    w: 40, h: 34,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, up = act === 2 ? -3 : act === 3 ? -2 : 0, dx = lunge(act, 1.5, 3), open = act >= 2 ? 1 : 0, y = up + cyc(f) * 0.3;
+      const wing = (o: number, m: number) => open
+        ? b.poly([3 + o + dx, -17 + y, 8 + o + dx, -30 + y, 15.4 + o + dx, -27 + y, 16.6 + o + dx, -17 + y, 13 + o + dx, -19.6 + y, 10.6 + o + dx, -13.6 + y, 7.4 + o + dx, -16 + y, 5 + o + dx, -11 + y], m, (x) => 0.7 - (x - dx) * 0.025)
+        : b.poly([2 + o + dx, -17 + y, 5.4 + o + dx, -26 + y, 9.6 + o + dx, -21 + y, 11 + o + dx, -9 + y, 7.4 + o + dx, -5 + y, 4 + o + dx, -9 + y], m, (x) => 0.68 - (x - dx) * 0.035);
+      wing(1.6, M.D);
+      b.limb(8 + dx, -4, 13 + dx, -2, 0.8, M.A); b.limb(13 + dx, -2, 15.4 + dx, -5 + cyc(f), 0.6, M.A); b.poly([14 + dx, -5 + cyc(f), 16 + dx, -8 + cyc(f), 17 + dx, -4.6 + cyc(f)], M.D, 0.5);
+      b.ell(5.4 + dx, -5, 4, 4, M.D); b.ell(4 + dx + st, -0.9, 3, 1, M.D);
+      b.ell(1.6 + dx, -11 + y, 5.4, 6, M.A);
+      b.ell(0 + dx, -9.6 + y, 3, 4, M.B, { rim: false });
+      b.ell(3.4 + dx, -5, 4, 4.2, M.A); b.ell(1 + dx - st, -0.9, 3.2, 1, M.A);
+      wing(0, M.A);
+      for (let k = 0; k < 3; k++) b.line(3.4 + dx, -16 + y, (open ? 12 + k : 8) + dx, (open ? -26 + k * 5 : -18 + k * 5) + y, M.D, 1, 0.5);
+      const ax = act === 2 ? -6 : act === 3 ? -13 : -7 + st, ay = act === 2 ? -24 : act === 3 ? -11 : -1.4;
+      b.limb(-2 + dx, -14 + y, (ax - 3) / 2 - 1.4 + dx, (ay - 14) / 2, 1.8, M.A); b.limb((ax - 3) / 2 - 1.4 + dx, (ay - 14) / 2, ax + dx, ay, 1.5, M.A);
+      for (let k = -1; k <= 1; k++) b.line(ax + dx, ay + k, ax - 2.6 + dx, ay + k * 1.5 + (act === 2 ? -1.6 : 0.6), M.bone, 4, 0.6);
+      const hx = -4 + dx, hy = -19 + y;
+      for (const [o, m] of [[2.6, M.D], [-1, M.bone]]) { b.limb(hx + o, hy - 2.6, hx + o + 1.6, hy - 6, 0.9, m); b.limb(hx + o + 1.6, hy - 6, hx + o + 0.6, hy - 8.6, 0.6, m); }
+      b.poly([hx + 2, hy - 1.6, hx + 7, hy - 4, hx + 3, hy + 1.6], M.A, 0.45);
+      b.ell(hx, hy, 4, 3.6, M.A); b.ell(hx - 2.4, hy + 1.8, 2.8, 2, M.A);
+      b.line(hx - 3.8, hy - 1.6, hx + 0.6, hy - 1, M.D, 0, 0.7);
+      b.dot(hx - 2.8, hy - 0.6, M.eye, 4, 2); b.dot(hx + 0.2, hy - 0.2, M.eye, 4, 2);
+      if (open) b.ell(hx - 2.6, hy + 2.2, 1.9, 1.3, M.red, { rim: false }); else b.line(hx - 4.4, hy + 2.4, hx - 0.4, hy + 2.4, M.D, 0);
+      for (const x of [-3.8, -1.2]) b.poly([hx + x - 0.4, hy + 2.6, hx + x, hy + 0.8, hx + x + 0.4, hy + 2.6], M.white, 0.9);
+    },
+  },
+
+  // A snowman somebody built too well: coal eyes, a carrot, stick arms and a scarf; it throws itself.
+  snowman: {
+    w: 36, h: 34,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, lean = act === 0 ? cyc(f) * 0.4 : st, dx = lunge(act, 1.5, 2);
+      const arm = (sx: number, sy: number, ex: number, ey: number) => { b.line(sx, sy, ex, ey, M.dark, 3, 0.9); const s = Math.sign(ex - sx); b.line(ex, ey, ex + s * 2.4, ey - 2, M.dark, 3, 0.6); b.line(ex, ey, ex + s * 2.6, ey + 0.8, M.dark, 3, 0.6); };
+      arm(4 + dx, -15, 11 + dx, (act === 2 ? -23 : -18) + st);
+      b.ell(1, -5.4 - Math.abs(st) * 0.6, 8.6, 5.8, M.white);
+      b.ell(0.4 + lean * 0.5 + dx * 0.5, -14, 6.4, 5.4, M.white);
+      const hx = 0 + lean + dx, hy = -22;
+      for (let k = 0; k < 3; k++) b.ell(-4 + lean * 0.5 + dx * 0.5 + k * 0.1, -16 + k * 3, 0.9, 0.9, M.dark);
+      b.ell(hx, hy, 5, 4.6, M.white);
+      b.limb(hx - 4, hy + 4, hx + 4, hy + 4, 1.4, M.A); b.poly([hx + 2, hy + 4, hx + 5 + cyc(f), hy + 11, hx + 7.6 + cyc(f), hy + 10, hx + 5, hy + 3.4], M.A, 0.5); b.line(hx + 3.8, hy + 6.6, hx + 6, hy + 6, M.G, 3, 0.7);
+      b.poly([hx - 3, hy - 0.4, hx - 9, hy + 1, hx - 3, hy + 1.6], M.G, 0.6);
+      b.ell(hx - 3, hy - 1.8, 1, 1.1, M.dark); b.ell(hx + 0.4, hy - 1.8, 1, 1.1, M.dark);
+      b.dot(hx - 3.2, hy - 2, M.eye, 4, 1); b.dot(hx + 0.2, hy - 2, M.eye, 4, 1);
+      if (act >= 2) b.ell(hx - 1.6, hy + 2.4, 1.8, 1, M.dark, { rim: false }); else for (let k = 0; k < 4; k++) b.dot(hx - 3.4 + k * 1.1, hy + 2 + (k % 3 ? 0.6 : 0), M.dark, 0, 1);
+      b.ell(hx, hy - 3.8, 5.4, 1.2, M.D); b.cyl(hx - 3, hy - 9, 6, 5.4, M.D); b.line(hx - 3, hy - 4.8, hx + 3, hy - 4.8, M.G, 3, 0.9);
+      if (act === 2) { arm(-5 + dx, -15, -9 + dx, -24); b.ell(-10, -28, 2.6, 2.6, M.white); }
+      else if (act === 3) { arm(-5 + dx, -15, -11, -13); b.ell(-15, -13, 2.6, 2.6, M.white); for (let k = 0; k < 3; k++) b.dot(-11.5 + k, -17 - k, M.white, 4, 1); }
+      else arm(-5 + dx, -15, -11.6 + dx, -16 - st);
+    },
+  },
+
+  // A carved stone head as tall as a door: a heavy brow and glowing eyes; it shuffles, tips and slams.
+  stonehead: {
+    w: 34, h: 34,
+    draw(b, M, f, act) {
+      const rock = act === 1 ? cyc(f) * 1.2 : 0, y = act === 2 ? -4 : act === 1 ? -Math.abs(cyc(f)) * 0.8 : 0, lean = act === 3 ? -5 : act === 2 ? 2 : rock, glow = act >= 2 || Math.floor(f) !== 2;
+      const X = (x: number, yy: number) => x + lean * (-yy / 30);
+      const P = (pts: number[], m: number, l: number | ((x: number, y: number) => number)) => b.poly(pts.map((v, i) => i & 1 ? v + y : X(v, pts[i + 1])), m, l);
+      b.ell(1, -0.8, 11, 1.8, M.dark, { bias: 0.2 });
+      P([3, -31, 9, -28, 11, -16, 10, -1, 3, -1], M.D, 0.45);
+      P([-7, -30, 4, -32, 7, -28, 8, -14, 7, -1, -7, -1, -9, -10, -8, -20], M.A, (x) => 0.66 - x * 0.025);
+      P([-10, -23.6, 5.6, -25, 6, -21.6, -10, -20], M.B, 0.6);
+      P([-3.6, -21, -0.6, -21, 0.4, -11, -5.4, -11], M.B, 0.55);
+      for (const x of [-6.4, 2.8]) { b.ell(X(x, -18), -18 + y, 2, 1.7, M.dark, { rim: false }); if (glow) b.ell(X(x, -18), -18 + y, 1.1, 1, M.G, { rim: false, bias: 0.4 }); }
+      const mo = act === 3 ? 2 : act === 2 ? 1.4 : 0.6;
+      P([-6.4, -7.4 - mo, 4, -7.8 - mo, 4, -6.6 + mo, -6.4, -6.2 + mo], M.dark, 0.05);
+      for (let k = 0; k < 4; k++) P([-5.4 + k * 2.5, -7.4 - mo, -3.6 + k * 2.5, -7.4 - mo, -3.8 + k * 2.5, -6.2 - mo * 0.2, -5.2 + k * 2.5, -6.2 - mo * 0.2], M.bone, 0.8);
+      for (const [x0, y0, x1, y1] of [[4.6, -30, 3, -26], [3, -26, 5, -24], [-6, -3, -4, -5], [6, -12, 4.6, -9]]) b.line(X(x0, y0), y0 + y, X(x1, y1), y1 + y, M.D, 0, 0.5);
+      for (let k = 0; k < 3; k++) b.dot(X(-3 + k * 3, -28), -28 + y, M.G, 3, 2);
+      if (act === 3) for (let k = 0; k < 4; k++) b.dot(-15 + k * 2, -1 - (k % 2) * 3, M.dark, 3, 2);
     },
   },
 };

@@ -36,24 +36,24 @@ saves and quests hold them.
 
 ## Coverage
 
-150 monsters, 1758 counting their forms (a second overlay and a word before the name; the tables list the plain ones). "Own body" counts those with a drawing of their own; day and night count the locals that can
+384 monsters, 5209 counting their forms (a second overlay and a word before the name; the tables list the plain ones). "Own body" counts those with a drawing of their own; day and night count the locals that can
 appear then in the best terrain.
 
 | Land | Locals | Own body | By day | By night | Giants | Rare | Boss |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Sunpetal Downs | 7 | 3 | 5 | 6 | 0 | 1 | 1 |
-| Briarwood | 10 | 5 | 9 | 9 | 1 | 1 | 1 |
-| Amber Dunes | 9 | 5 | 8 | 7 | 1 | 1 | 1 |
-| Moonfen | 9 | 4 | 7 | 8 | 1 | 1 | 1 |
-| Rimecrest | 8 | 4 | 8 | 6 | 2 | 1 | 1 |
-| Ember Ruins | 11 | 6 | 10 | 11 | 1 | 1 | 1 |
-| Glasscoral Shoals | 8 | 3 | 7 | 7 | 0 | 1 | 1 |
-| Skyspire Steppe | 8 | 3 | 7 | 7 | 1 | 1 | 1 |
-| Starfall Crater | 8 | 3 | 6 | 7 | 0 | 1 | 1 |
-| The Veilward Rim | 8 | 3 | 6 | 7 | 0 | 1 | 1 |
-| Highlands | 11 | 8 | 10 | 10 | 1 | 3 | 0 |
-| Riverbanks | 9 | 7 | 8 | 7 | 0 | 1 | 0 |
-| Open Sea | 13 | 9 | 11 | 13 | 1 | 1 | 1 |
+| Sunpetal Downs | 25 | 21 | 17 | 14 | 1 | 1 | 1 |
+| Briarwood | 28 | 23 | 20 | 21 | 2 | 1 | 1 |
+| Amber Dunes | 27 | 23 | 20 | 17 | 2 | 1 | 1 |
+| Moonfen | 27 | 22 | 16 | 21 | 1 | 1 | 1 |
+| Rimecrest | 26 | 22 | 19 | 17 | 4 | 1 | 1 |
+| Ember Ruins | 29 | 24 | 21 | 23 | 2 | 1 | 1 |
+| Glasscoral Shoals | 26 | 21 | 20 | 16 | 1 | 1 | 1 |
+| Skyspire Steppe | 26 | 21 | 18 | 17 | 2 | 1 | 1 |
+| Starfall Crater | 26 | 21 | 15 | 19 | 1 | 1 | 1 |
+| The Veilward Rim | 26 | 21 | 14 | 20 | 1 | 1 | 1 |
+| Highlands | 29 | 26 | 24 | 24 | 3 | 3 | 0 |
+| Riverbanks | 27 | 25 | 19 | 18 | 1 | 1 | 0 |
+| Open Sea | 31 | 27 | 25 | 25 | 2 | 1 | 1 |
 | Mistveil Isle | 4 | 0 | 4 | 4 | 0 | 0 | 1 |
 
 ## By land
@@ -71,6 +71,24 @@ appear then in the best terrain.
 | Glowmite Swarm | `glowmite-swarm` | Bugs, worms and snails | Moth | `swarm` | Only at night. |
 | Sunshell Snail | `sunshell-snail` | Bugs, worms and snails | Slime | `snail` | Only by day. |
 | Hay Haunt | `hay-haunt` | Plants and magical things | Imp | `scarecrow` | Only at night. |
+| Clover Hare | `clover-hare` | Beasts | Wolf | `hare` | Only by day. |
+| Meadow Fox | `meadow-fox` | Beasts | Wolf | `fox` | Any time |
+| Barley Rat | `barley-rat` | Beasts | Wolf | `rat` | Only by day. |
+| Cropraider | `cropraider` | Birds and bats | Bat | `crow` | Only by day. |
+| Dawn Crower | `dawn-crower` | Birds and bats | Bat | `rooster` | Only by day. |
+| Buttercup Lancer | `buttercup-lancer` | Bugs, worms and snails | Bat | `wasp` | Only by day. |
+| Patchgourd | `patchgourd` | Plants and magical things | Mushroom | `pumpkin` | Only at night. |
+| Lawn Mole | `lawn-mole` | Beasts | Wolf | `mole` | Only at night. |
+| Nettlehog | `nettlehog` | Beasts | Wolf | `hedgehog` | Any time |
+| Cabbage Crawler | `cabbage-crawler` | Bugs, worms and snails | Slime | `caterpillar` | Only by day. |
+| Pasture Bull | `pasture-bull` | Beasts | Boar | `bull` | Only by day. Giant, comes alone. |
+| Dapple Stag | `dapple-stag` | Beasts | Wolf | `stag` | Only by day, deep in the trees. |
+| Stumpling | `stumpling` | Plants and magical things | Mushroom | `stump` | Only at night. |
+| Drizzlepuff | `drizzlepuff` | Plants and magical things | Slime | `cloud` | Only by day. |
+| Butter Toad | `butter-toad` | Reptiles, toads and drakes | Slime | `hopper` | Only at night. |
+| Cream Crock | `cream-crock` | Plants and magical things | Slime | `urn` | Only at night. |
+| Daisy Sprite | `daisy-sprite` | Plants and magical things | Bat | `fairy` | Only by day. |
+| Barnhoot | `barnhoot` | Birds and bats | Bat | `owl` | Only at night. |
 
 ### Briarwood
 
@@ -88,6 +106,24 @@ appear then in the best terrain.
 | Briar Snapper | `briar-snapper` | Plants and magical things | Treant | `flytrap` | Deep in the trees. |
 | Thornback Weaver | `thornback-weaver` | Bugs, worms and snails | Beetle | `spider` + spikes | Deep in the trees. |
 | Bramble Bear | `bramble-bear` | Beasts | Boar | `bear` + moss | Deep in the trees. Giant, comes alone. |
+| Fernfox | `fernfox` | Beasts | Wolf | `fox` | Any time |
+| Hazel Stag | `hazel-stag` | Beasts | Treant | `stag` + leaf | Deep in the trees. |
+| Acorn Ape | `acorn-ape` | Beasts | Wolf | `monkey` | Only by day. |
+| Rootrabbit | `rootrabbit` | Beasts | Wolf | `hare` | Only at night. |
+| Brushback | `brushback` | Beasts | Beetle | `hedgehog` + leaf | Only by day. |
+| Rotstump | `rotstump` | Plants and magical things | Treant | `stump` + moss | Any time |
+| Hexgourd | `hexgourd` | Plants and magical things | Mushroom | `pumpkin` | Only at night. |
+| Briar Blade | `briar-blade` | Plants and magical things | Treant | `blade` | Only at night. |
+| Leafroller | `leafroller` | Bugs, worms and snails | Beetle | `caterpillar` | Only by day. |
+| Hive Sentry | `hive-sentry` | Bugs, worms and snails | Beetle | `wasp` | Only by day. |
+| Mistletoe Crow | `mistletoe-crow` | Birds and bats | Bat | `crow` | Only by day. |
+| Twig Stalker | `twig-stalker` | Bugs, worms and snails | Beetle | `mantis` | Only by day. |
+| Canopy Lynx | `canopy-lynx` | Beasts | Wolf | `cat` | Deep in the trees. |
+| Thicket Cobra | `thicket-cobra` | Reptiles, toads and drakes | Serpent | `cobra` | Only at night. |
+| Wax Warden | `wax-warden` | Plants and magical things | Mushroom | `candle` | Only at night. |
+| Truffle Mole | `truffle-mole` | Beasts | Mushroom | `mole` | Only at night. |
+| Mossy Idol | `mossy-idol` | Giants and living stone | Golem | `stonehead` + moss | Deep in the trees. Giant, comes alone. |
+| Grove Sprite | `grove-sprite` | Plants and magical things | Treant | `fairy` + glow | Only at night. |
 
 ### Amber Dunes
 
@@ -104,6 +140,24 @@ appear then in the best terrain.
 | Sunscale Frill | `sunscale-frill` | Reptiles, toads and drakes | Serpent | `lizard` | Only by day. |
 | Sun Ant | `sun-ant` | Bugs, worms and snails | Scorpion | `ant` | Only by day. |
 | Tomb Wrapper | `tomb-wrapper` | Ghosts and undead | Golem | `mummy` | Only at night. |
+| Mirage Fox | `mirage-fox` | Beasts | Wolf | `fox` | Only at night. |
+| Hooded Asp | `hooded-asp` | Reptiles, toads and drakes | Serpent | `cobra` | Only by day. |
+| Spinepear | `spinepear` | Plants and magical things | Slime | `cactus` | Any time |
+| Old Prickle | `old-prickle` | Plants and magical things | Slime | `cactus` + petals | Only at night. |
+| Dune Strider | `dune-strider` | Birds and bats | Wolf | `strider` | Only by day. |
+| Bonepicker | `bonepicker` | Birds and bats | Crab | `crow` | Only by day. |
+| Relic Urn | `relic-urn` | Plants and magical things | Slime | `urn` | Only at night. |
+| Cursed Scimitar | `cursed-scimitar` | Plants and magical things | Scorpion | `blade` | Only at night. |
+| Parched Skull | `parched-skull` | Ghosts and undead | Scorpion | `skull` | Only at night. |
+| Thistle Roller | `thistle-roller` | Beasts | Crab | `armadillo` | Only by day. |
+| Quicksand Mole | `quicksand-mole` | Beasts | Scorpion | `mole` | Out on the open sand. |
+| Dune Raptor | `dune-raptor` | Reptiles, toads and drakes | Serpent | `raptor` | Only by day. |
+| Buried Idol | `buried-idol` | Giants and living stone | Golem | `stonehead` | Out on the open sand. Giant, comes alone. |
+| Sunspike Wasp | `sunspike-wasp` | Bugs, worms and snails | Scorpion | `wasp` | Only by day. |
+| Dust Devil | `dust-devil` | Plants and magical things | Slime | `cloud` | Only by day. |
+| Caravan Thief | `caravan-thief` | Beasts | Wolf | `monkey` | Only by day. |
+| Saltback Lizard | `saltback-lizard` | Reptiles, toads and drakes | Serpent | `lizard` | Any time |
+| Oasis Toad | `oasis-toad` | Reptiles, toads and drakes | Slime | `hopper` | Only at night. |
 
 ### Moonfen
 
@@ -120,6 +174,24 @@ appear then in the best terrain.
 | Web Lurker | `web-lurker` | Bugs, worms and snails | Beetle | `spider` | Only at night. |
 | Fen Hydra | `fen-hydra` | Reptiles, toads and drakes | Serpent | `hydra` | Giant, comes alone. |
 | Marsh Darter | `marsh-darter` | Bugs, worms and snails | Moth | `dragonfly` | Only by day. |
+| Fen Candle | `fen-candle` | Plants and magical things | Wisp | `candle` | Only at night. |
+| Bog Rat | `bog-rat` | Beasts | Imp | `rat` | Any time |
+| Sump Snail | `sump-snail` | Bugs, worms and snails | Slime | `snail` | Any time |
+| Drowned Knight | `drowned-knight` | Ghosts and undead | Imp | `armor` | Only at night. |
+| Marsh Skull | `marsh-skull` | Ghosts and undead | Wisp | `skull` | Only at night. |
+| Blackwater Cobra | `blackwater-cobra` | Reptiles, toads and drakes | Serpent | `cobra` | Only at night. |
+| Bog Leech | `bog-leech` | Bugs, worms and snails | Serpent | `caterpillar` | Only at night. |
+| Reed Strider | `reed-strider` | Birds and bats | Moth | `strider` | Only by day. |
+| Needlenose | `needlenose` | Bugs, worms and snails | Moth | `wasp` | Only at night. |
+| Fogbank | `fogbank` | Plants and magical things | Wisp | `cloud` | Any time |
+| Peat Stump | `peat-stump` | Plants and magical things | Slime | `stump` | Any time |
+| Bubble Toad | `bubble-toad` | Reptiles, toads and drakes | Slime | `hopper` | Only by day. |
+| Rushlight Sprite | `rushlight-sprite` | Plants and magical things | Wisp | `fairy` | Only at night. |
+| Bogle Gourd | `bogle-gourd` | Plants and magical things | Imp | `pumpkin` | Only at night. |
+| Fen Crow | `fen-crow` | Birds and bats | Moth | `crow` | Only by day. |
+| Marsh Mantis | `marsh-mantis` | Bugs, worms and snails | Moth | `mantis` | Only by day. |
+| Mudjaw | `mudjaw` | Reptiles, toads and drakes | Serpent | `croc` | Only by day. |
+| Fen Cauldron | `fen-cauldron` | Plants and magical things | Slime | `urn` | Only at night. |
 
 ### Rimecrest
 
@@ -135,6 +207,24 @@ appear then in the best terrain.
 | Rimeback Tortoise | `rimeback-tortoise` | Sea creatures | Crab | `turtle` + frost | Giant, comes alone. |
 | Drift Mammoth | `drift-mammoth` | Beasts | Boar | `mammoth` | In the snow. Giant, comes alone. |
 | Frostbeak | `frostbeak` | Birds and bats | Bat | `penguin` | Only by day. |
+| Snow Hare | `snow-hare` | Beasts | Wolf | `hare` | Only by day. |
+| Ice Fox | `ice-fox` | Beasts | Wolf | `fox` | Any time |
+| Sleet Stag | `sleet-stag` | Beasts | Wolf | `stag` | In the snow. |
+| Snowbound Sentry | `snowbound-sentry` | Giants and living stone | Golem | `snowman` | Any time |
+| Grim Snowman | `grim-snowman` | Giants and living stone | Golem | `snowman` | Only at night. |
+| Floe Walrus | `floe-walrus` | Sea creatures | Golem | `seal` | Only by day. Giant, comes alone. |
+| Ice Seal | `ice-seal` | Sea creatures | Wolf | `seal` | Only by day. |
+| Icicle Blade | `icicle-blade` | Plants and magical things | Crystal | `blade` | Only at night. |
+| Frozen Knight | `frozen-knight` | Ghosts and undead | Golem | `armor` | Only at night. |
+| Hailcloud | `hailcloud` | Plants and magical things | Crystal | `cloud` | Only by day. |
+| Winter Crow | `winter-crow` | Birds and bats | Bat | `crow` | Only by day. |
+| Blizzard Lynx | `blizzard-lynx` | Beasts | Wolf | `cat` | Only at night. |
+| Hot-Spring Ape | `hot-spring-ape` | Beasts | Golem | `monkey` | Only by day. |
+| Ice Weaver | `ice-weaver` | Bugs, worms and snails | Crystal | `spider` | Only at night. |
+| Icefield Bear | `icefield-bear` | Beasts | Golem | `bear` | In the snow. Giant, comes alone. |
+| Rimeskull | `rimeskull` | Ghosts and undead | Crystal | `skull` | Only at night. |
+| Royal Waddler | `royal-waddler` | Birds and bats | Bat | `penguin` | Only by day. |
+| Blueflame Candle | `blueflame-candle` | Plants and magical things | Crystal | `candle` | Only at night. |
 
 ### Ember Ruins
 
@@ -153,6 +243,24 @@ appear then in the best terrain.
 | Ash Crawler | `ash-crawler` | Bugs, worms and snails | Beetle | `centipede` | Any time |
 | Ember Toad | `ember-toad` | Reptiles, toads and drakes | Slime | `hopper` | Near the lava. |
 | Cinder Shade | `cinder-shade` | Ghosts and undead | Wisp | `ghost` | Only at night. |
+| Cinder Fox | `cinder-fox` | Beasts | Wisp | `fox` | Only at night. |
+| Ash Rat | `ash-rat` | Beasts | Imp | `rat` | Any time |
+| Furnace Knight | `furnace-knight` | Ghosts and undead | Golem | `armor` | Only at night. |
+| Burning Skull | `burning-skull` | Ghosts and undead | Wisp | `skull` | Only at night. |
+| Smelter Urn | `smelter-urn` | Plants and magical things | Golem | `urn` | Only by day. |
+| Slagworm | `slagworm` | Bugs, worms and snails | Beetle | `caterpillar` | Near the lava. |
+| Obsidian Blade | `obsidian-blade` | Plants and magical things | Imp | `blade` | Only at night. |
+| Charstump | `charstump` | Plants and magical things | Golem | `stump` | Only at night. |
+| Coal Crow | `coal-crow` | Birds and bats | Drake | `crow` | Only by day. |
+| Smogling | `smogling` | Plants and magical things | Wisp | `cloud` | Any time |
+| Ember Raptor | `ember-raptor` | Reptiles, toads and drakes | Drake | `raptor` | Only by day. |
+| Basalt Gargoyle | `basalt-gargoyle` | Giants and living stone | Drake | `gargoyle` | Only at night. |
+| Tallow Fiend | `tallow-fiend` | Plants and magical things | Imp | `candle` | Only at night. |
+| Kiln Idol | `kiln-idol` | Giants and living stone | Golem | `stonehead` | Near the lava. Giant, comes alone. |
+| Cinder Hornet | `cinder-hornet` | Bugs, worms and snails | Beetle | `wasp` | Only by day. |
+| Soot Monkey | `soot-monkey` | Beasts | Imp | `monkey` | Only by day. |
+| Lava Cobra | `lava-cobra` | Reptiles, toads and drakes | Drake | `cobra` | Near the lava. |
+| Cinder Rooster | `cinder-rooster` | Birds and bats | Drake | `rooster` | Only by day. |
 
 ### Glasscoral Shoals
 
@@ -168,6 +276,24 @@ appear then in the best terrain.
 | Tidepool Snail | `tidepool-snail` | Bugs, worms and snails | Slime | `snail` + bubbles | Any time |
 | Pearl Snapper | `pearl-snapper` | Sea creatures | Crab | `clam` | Only by day. |
 | Spindle Urchin | `spindle-urchin` | Sea creatures | Scorpion | `urchin` | Only at night. |
+| Thunderclaw | `thunderclaw` | Sea creatures | Crab | `lobster` | Only by day. |
+| Cobalt Clipper | `cobalt-clipper` | Sea creatures | Crab | `lobster` | Only at night. |
+| Balloon Puffer | `balloon-puffer` | Sea creatures | Slime | `puffer` | Any time |
+| Spiral Nautilus | `spiral-nautilus` | Sea creatures | Crab | `nautilus` | Only at night. |
+| Sandbank Seal | `sandbank-seal` | Sea creatures | Slime | `seal` | Only by day. |
+| Inkling Squid | `inkling-squid` | Sea creatures | Serpent | `squid` | Only at night. |
+| Pink Stilt | `pink-stilt` | Birds and bats | Moth | `strider` | Only by day. |
+| Barnacle Amphora | `barnacle-amphora` | Plants and magical things | Crystal | `urn` + coral | Only by day. |
+| Drowned Cutlass | `drowned-cutlass` | Plants and magical things | Crystal | `blade` | Only at night. |
+| Castaway Skull | `castaway-skull` | Ghosts and undead | Crystal | `skull` | Only at night. |
+| Banded Sea Snake | `banded-sea-snake` | Reptiles, toads and drakes | Serpent | `cobra` | Only by day. |
+| Coconut Monkey | `coconut-monkey` | Beasts | Crab | `monkey` | Only by day. |
+| Shore Runner | `shore-runner` | Reptiles, toads and drakes | Serpent | `raptor` | Only by day. |
+| Sea Breezeling | `sea-breezeling` | Plants and magical things | Slime | `cloud` | Only by day. |
+| Giant Cockle | `giant-cockle` | Sea creatures | Crab | `clam` | Any time |
+| Rose Urchin | `rose-urchin` | Sea creatures | Crystal | `urchin` | Only by day. |
+| Sandcastle Idol | `sandcastle-idol` | Giants and living stone | Crystal | `stonehead` | Out on the open sand. Giant, comes alone. |
+| Velvet Sea Slug | `velvet-sea-slug` | Bugs, worms and snails | Slime | `caterpillar` | Any time |
 
 ### Skyspire Steppe
 
@@ -183,6 +309,24 @@ appear then in the best terrain.
 | Rattlebones | `rattlebones` | Ghosts and undead | Imp | `skeleton` | Only at night. |
 | Pillar Cyclops | `pillar-cyclops` | Giants and living stone | Golem | `cyclops` | Giant, comes alone. |
 | Blade Mantis | `blade-mantis` | Bugs, worms and snails | Beetle | `mantis` | Only by day. |
+| Thunderhoof | `thunderhoof` | Beasts | Boar | `bull` | Any time |
+| Windmane Stag | `windmane-stag` | Beasts | Boar | `stag` | Only by day. |
+| Plains Strider | `plains-strider` | Birds and bats | Bat | `strider` | Only by day. |
+| Stormcloudling | `stormcloudling` | Plants and magical things | Wisp | `cloud` | Any time |
+| Thistle Hare | `thistle-hare` | Beasts | Wolf | `hare` | Only by day. |
+| Weathercock | `weathercock` | Birds and bats | Bat | `rooster` | Only by day. |
+| Steppe Raptor | `steppe-raptor` | Reptiles, toads and drakes | Wolf | `raptor` | Only by day. |
+| Nomad Blade | `nomad-blade` | Plants and magical things | Imp | `blade` | Only at night. |
+| Hollow Rider | `hollow-rider` | Ghosts and undead | Imp | `armor` | Only at night. |
+| Whistling Cobra | `whistling-cobra` | Reptiles, toads and drakes | Imp | `cobra` | Only at night. |
+| Prairie Digger | `prairie-digger` | Beasts | Wolf | `mole` | Only by day. |
+| Pillar Gargoyle | `pillar-gargoyle` | Giants and living stone | Bat | `gargoyle` | Only at night. |
+| Toppled Idol | `toppled-idol` | Giants and living stone | Boar | `stonehead` | Giant, comes alone. |
+| Thistlehog | `thistlehog` | Beasts | Boar | `hedgehog` | Only by day. |
+| Stormcrow | `stormcrow` | Birds and bats | Bat | `crow` | Only at night. |
+| Gust Fox | `gust-fox` | Beasts | Wolf | `fox` | Only at night. |
+| Shepherd Candle | `shepherd-candle` | Plants and magical things | Wisp | `candle` | Only at night. |
+| Gale Hornet | `gale-hornet` | Bugs, worms and snails | Bat | `wasp` | Only by day. |
 
 ### Starfall Crater
 
@@ -198,6 +342,24 @@ appear then in the best terrain.
 | Star Jelly | `star-jelly` | Sea creatures | Slime | `jelly` + stars | Only at night. |
 | Astral Gazer | `astral-gazer` | Plants and magical things | Wisp | `beholder` | Only at night. |
 | Crater Roller | `crater-roller` | Beasts | Beetle | `armadillo` | Only by day. |
+| Moonstone Hare | `moonstone-hare` | Beasts | Crystal | `hare` | Only at night. |
+| Comet Fox | `comet-fox` | Beasts | Wisp | `fox` | Only at night. |
+| Nebulet | `nebulet` | Plants and magical things | Wisp | `cloud` | Only at night. |
+| Stargazer Skull | `stargazer-skull` | Ghosts and undead | Wisp | `skull` | Only at night. |
+| Cosmic Squid | `cosmic-squid` | Sea creatures | Moth | `squid` | Only at night. |
+| Meteor Idol | `meteor-idol` | Giants and living stone | Golem | `stonehead` | Giant, comes alone. |
+| Iron Sentinel | `iron-sentinel` | Ghosts and undead | Golem | `armor` | Any time |
+| Starblade | `starblade` | Plants and magical things | Crystal | `blade` | Only at night. |
+| Prism Cobra | `prism-cobra` | Reptiles, toads and drakes | Crystal | `cobra` | Only by day. |
+| Starlet Grub | `starlet-grub` | Bugs, worms and snails | Moth | `caterpillar` | Any time |
+| Orbit Nautilus | `orbit-nautilus` | Sea creatures | Crystal | `nautilus` | Only at night. |
+| Crater Rat | `crater-rat` | Beasts | Golem | `rat` | Only by day. |
+| Lodestone Mole | `lodestone-mole` | Beasts | Golem | `mole` | Only by day. |
+| Quasar Wasp | `quasar-wasp` | Bugs, worms and snails | Moth | `wasp` | Only by day. |
+| Stardrift Ray | `stardrift-ray` | Sea creatures | Moth | `ray` | Only at night. |
+| Urn of Night | `urn-of-night` | Plants and magical things | Crystal | `urn` | Only at night. |
+| Star Raptor | `star-raptor` | Reptiles, toads and drakes | Drake | `raptor` | Only by day. |
+| Lesser Gazer | `lesser-gazer` | Plants and magical things | Wisp | `beholder` | Only by day. |
 
 ### The Veilward Rim
 
@@ -213,6 +375,24 @@ appear then in the best terrain.
 | Dusk Panther | `dusk-panther` | Beasts | Wolf | `cat` | Only at night. |
 | Veil Reaper | `veil-reaper` | Ghosts and undead | Wisp | `reaper` | Only at night. |
 | False Chest | `false-chest` | Plants and magical things | Imp | `mimic` | Only by day. |
+| Veil Stag | `veil-stag` | Beasts | Treant | `stag` | Only at night. |
+| Faceless Armor | `faceless-armor` | Ghosts and undead | Imp | `armor` | Only at night. |
+| Edge Gargoyle | `edge-gargoyle` | Giants and living stone | Drake | `gargoyle` | Only at night. |
+| Whisper Skull | `whisper-skull` | Ghosts and undead | Imp | `skull` | Only at night. |
+| Riftblade | `riftblade` | Plants and magical things | Crystal | `blade` | Only at night. |
+| Gloomgourd | `gloomgourd` | Plants and magical things | Treant | `pumpkin` | Only at night. |
+| Last Candle | `last-candle` | Plants and magical things | Imp | `candle` | Only at night. |
+| World's-End Stump | `worlds-end-stump` | Plants and magical things | Treant | `stump` | Any time |
+| Veil Mantis | `veil-mantis` | Bugs, worms and snails | Moth | `mantis` | Only by day. |
+| Fog Strider | `fog-strider` | Birds and bats | Moth | `strider` | Only by day. |
+| Mist Raptor | `mist-raptor` | Reptiles, toads and drakes | Drake | `raptor` | Only by day. |
+| Rift Squid | `rift-squid` | Sea creatures | Crystal | `squid` | Only at night. |
+| Omen Crow | `omen-crow` | Birds and bats | Imp | `crow` + eyes | Only by day. |
+| Hungry Casket | `hungry-casket` | Plants and magical things | Imp | `mimic` | Any time |
+| Watching Idol | `watching-idol` | Giants and living stone | Crystal | `stonehead` + eyes | Giant, comes alone. |
+| Veil Ape | `veil-ape` | Beasts | Imp | `monkey` | Only by day. |
+| Fate Spinner | `fate-spinner` | Bugs, worms and snails | Moth | `spider` | Only at night. |
+| Hush Hare | `hush-hare` | Beasts | Moth | `hare` | Only at night. |
 
 ### Highlands
 
@@ -232,6 +412,24 @@ appear then in the best terrain.
 | Peak Eagle | `peak-eagle` | Birds and bats | Drake | `eagle` | Only by day, up in the mountains. |
 | Crag Weaver | `crag-weaver` | Bugs, worms and snails | Beetle | `spider` + rocks | Only at night, up in the mountains. |
 | Rune Brute | `rune-brute` | Giants and living stone | Golem | `elemental` | High on the mountains. |
+| Summit Stag | `summit-stag` | Beasts | Wolf | `stag` | Only by day, up in the mountains. |
+| Cliff Gargoyle | `cliff-gargoyle` | Giants and living stone | Drake | `gargoyle` | Only at night, high on the mountains. |
+| Rockslide Idol | `rockslide-idol` | Giants and living stone | Golem | `stonehead` | High on the mountains. Giant, comes alone. |
+| Cliff Ape | `cliff-ape` | Beasts | Golem | `monkey` | Up in the mountains. |
+| Alpine Hare | `alpine-hare` | Beasts | Wolf | `hare` | Only by day, up in the mountains. |
+| Peak Fox | `peak-fox` | Beasts | Wolf | `fox` | Only at night, up in the mountains. |
+| Thunderhead | `thunderhead` | Plants and magical things | Bat | `cloud` + glow | High on the mountains. |
+| Ridge Raven | `ridge-raven` | Birds and bats | Bat | `crow` + frost | Up in the mountains. |
+| Granite Bull | `granite-bull` | Beasts | Boar | `bull` + rocks | Up in the mountains. |
+| Avalanche Snowman | `avalanche-snowman` | Giants and living stone | Golem | `snowman` | High on the mountains. |
+| Fallen Climber | `fallen-climber` | Ghosts and undead | Imp | `skeleton` | Only at night, high on the mountains. |
+| Cave Bear | `cave-bear` | Beasts | Boar | `bear` | Up in the mountains. Giant, comes alone. |
+| Cave Centipede | `cave-centipede` | Bugs, worms and snails | Beetle | `centipede` | Up in the mountains. |
+| Icefall Roller | `icefall-roller` | Beasts | Beetle | `armadillo` | High on the mountains. |
+| Scree Mole | `scree-mole` | Beasts | Wolf | `mole` | Up in the mountains. |
+| Ledge Cat | `ledge-cat` | Beasts | Wolf | `cat` | Only at night, up in the mountains. |
+| Quartzhog | `quartzhog` | Beasts | Crystal | `hedgehog` | Only by day, high on the mountains. |
+| Cliff Cockerel | `cliff-cockerel` | Birds and bats | Bat | `rooster` | Only by day, up in the mountains. |
 
 ### Riverbanks
 
@@ -247,6 +445,24 @@ appear then in the best terrain.
 | Sky Heron | `sky-heron` | Birds and bats | Bat | `heron` | Only by day. |
 | Logjaw | `logjaw` | Reptiles, toads and drakes | Drake | `croc` | Only by day. |
 | River Kelpie | `river-kelpie` | Beasts | Boar | `kelpie` | Only at night. |
+| Brook Crayfish | `brook-crayfish` | Sea creatures | Crab | `lobster` | Any time |
+| River Rat | `river-rat` | Beasts | Imp | `rat` | Only at night. |
+| Reed Cobra | `reed-cobra` | Reptiles, toads and drakes | Serpent | `cobra` | Only by day. |
+| Brook Turtle | `brook-turtle` | Sea creatures | Crab | `turtle` | Only by day. |
+| Marsh Heron | `marsh-heron` | Birds and bats | Bat | `heron` | Only by day. |
+| Damselblade | `damselblade` | Bugs, worms and snails | Moth | `dragonfly` | Only by day. |
+| Pebble Snail | `pebble-snail` | Bugs, worms and snails | Slime | `snail` + rocks | Any time |
+| Willow Stump | `willow-stump` | Plants and magical things | Treant | `stump` | Only at night. |
+| Fisher Monkey | `fisher-monkey` | Beasts | Imp | `monkey` | Only by day. |
+| Old Ferryman | `old-ferryman` | Ghosts and undead | Wisp | `reaper` | Only at night. |
+| Riverstone Idol | `riverstone-idol` | Giants and living stone | Golem | `stonehead` | Giant, comes alone. |
+| River Jug | `river-jug` | Plants and magical things | Slime | `urn` | Any time |
+| Reed Sprite | `reed-sprite` | Plants and magical things | Wisp | `fairy` | Only at night. |
+| Brook Stag | `brook-stag` | Beasts | Wolf | `stag` | Only by day. |
+| Red Leech | `red-leech` | Bugs, worms and snails | Serpent | `caterpillar` | Only at night. |
+| Bank Digger | `bank-digger` | Beasts | Imp | `mole` | Only at night. |
+| Bellow Toad | `bellow-toad` | Reptiles, toads and drakes | Slime | `hopper` | Only at night. |
+| April Shower | `april-shower` | Plants and magical things | Wisp | `cloud` | Only by day. |
 
 ### Open Sea
 
@@ -267,6 +483,24 @@ appear then in the best terrain.
 | Shell Titan | `shell-titan` | Sea creatures | Crab | `turtle` + coral | At sea or on the coast. Giant, comes alone. |
 | Tide Octo | `tide-octo` | Sea creatures | Crab | `octo` | At sea or on the coast. |
 | Moon Jelly | `moon-jelly` | Sea creatures | Slime | `jelly` | Only at night, at sea or on the coast. |
+| Colossal Squid | `colossal-squid` | Sea creatures | Serpent | `squid` | Only out at sea. Giant, comes alone. |
+| Storm Squid | `storm-squid` | Sea creatures | Serpent | `squid` | Only at night, only out at sea. |
+| Spinefin Puffer | `spinefin-puffer` | Sea creatures | Slime | `puffer` | Only out at sea. |
+| Coral Puffer | `coral-puffer` | Sea creatures | Slime | `puffer` | Only by day, only out at sea. |
+| Trench Lobster | `trench-lobster` | Sea creatures | Crab | `lobster` | Only at night, only out at sea. |
+| Golden Lobster | `golden-lobster` | Sea creatures | Crab | `lobster` | At sea or on the coast. |
+| Tusked Bull Seal | `tusked-bull-seal` | Sea creatures | Golem | `seal` | At sea or on the coast. |
+| Harbour Seal | `harbour-seal` | Sea creatures | Golem | `seal` | Only by day, at sea or on the coast. |
+| Pearl Nautilus | `pearl-nautilus` | Sea creatures | Crab | `nautilus` | Only out at sea. |
+| Sunset Nautilus | `sunset-nautilus` | Sea creatures | Crab | `nautilus` | Only by day, only out at sea. |
+| Tiger Shark | `tiger-shark` | Sea creatures | Serpent | `fish` | Only by day, only out at sea. |
+| Emerald Barracuda | `emerald-barracuda` | Sea creatures | Serpent | `fish` | Only out at sea. |
+| Sun Ray | `sun-ray` | Sea creatures | Bat | `ray` | Only by day, only out at sea. |
+| Crimson Ray | `crimson-ray` | Sea creatures | Bat | `ray` | Only at night, only out at sea. |
+| Crimson Jelly | `crimson-jelly` | Sea creatures | Slime | `jelly` | Only out at sea. |
+| Glass Jelly | `glass-jelly` | Sea creatures | Slime | `jelly` | Only at night, at sea or on the coast. |
+| Royal Seahorse | `royal-seahorse` | Sea creatures | Serpent | `seahorse` | Only by day, only out at sea. |
+| Leatherback | `leatherback` | Sea creatures | Crab | `turtle` | Only out at sea. |
 
 ### Mistveil Isle
 
@@ -280,106 +514,132 @@ appear then in the best terrain.
 
 ## By category
 
-### Beasts (16)
+### Beasts (72)
 
-Bodies in `bodies/beasts.ts`: `cat`, `ram`, `bear`, `mammoth`, `kelpie`, `armadillo`, `griffon`.
+Bodies in `bodies/beasts.ts`: `cat`, `ram`, `bear`, `mammoth`, `kelpie`, `armadillo`, `griffon`, `fox`, `stag`, `hare`, `monkey`, `hedgehog`, `mole`, `bull`, `rat`.
 
-- **Sunpetal Downs:** Shadow Wolf, Thornhide Boar
-- **Briarwood:** Briar Wolf, Bramble Bear
-- **Amber Dunes:** Sand Lynx
-- **Rimecrest:** Snowmane, Drift Mammoth
-- **Skyspire Steppe:** Steppe Wolf, Plains Boar, Thunder Boar, Skyhorn Charger
-- **Starfall Crater:** Crater Roller
-- **The Veilward Rim:** Dusk Panther
-- **Highlands:** Frost Wolf, Crag Ram
-- **Riverbanks:** River Kelpie
+- **Sunpetal Downs:** Shadow Wolf, Thornhide Boar, Clover Hare, Meadow Fox, Barley Rat, Lawn Mole, Nettlehog, Pasture Bull, Dapple Stag
+- **Briarwood:** Briar Wolf, Bramble Bear, Fernfox, Hazel Stag, Acorn Ape, Rootrabbit, Brushback, Canopy Lynx, Truffle Mole
+- **Amber Dunes:** Sand Lynx, Mirage Fox, Thistle Roller, Quicksand Mole, Caravan Thief
+- **Moonfen:** Bog Rat
+- **Rimecrest:** Snowmane, Drift Mammoth, Snow Hare, Ice Fox, Sleet Stag, Blizzard Lynx, Hot-Spring Ape, Icefield Bear
+- **Ember Ruins:** Cinder Fox, Ash Rat, Soot Monkey
+- **Glasscoral Shoals:** Coconut Monkey
+- **Skyspire Steppe:** Steppe Wolf, Plains Boar, Thunder Boar, Skyhorn Charger, Thunderhoof, Windmane Stag, Thistle Hare, Prairie Digger, Thistlehog, Gust Fox
+- **Starfall Crater:** Crater Roller, Moonstone Hare, Comet Fox, Crater Rat, Lodestone Mole
+- **The Veilward Rim:** Dusk Panther, Veil Stag, Veil Ape, Hush Hare
+- **Highlands:** Frost Wolf, Crag Ram, Summit Stag, Cliff Ape, Alpine Hare, Peak Fox, Granite Bull, Cave Bear, Icefall Roller, Scree Mole, Ledge Cat, Quartzhog
+- **Riverbanks:** River Kelpie, River Rat, Fisher Monkey, Brook Stag, Bank Digger
 
-### Birds and bats (12)
+### Birds and bats (33)
 
-Bodies in `bodies/birds.ts`: `owl`, `heron`, `eagle`, `penguin`, `harpy`.
+Bodies in `bodies/birds.ts`: `owl`, `heron`, `eagle`, `penguin`, `harpy`, `crow`, `rooster`, `strider`.
 
-- **Sunpetal Downs:** Petalwing
-- **Briarwood:** Hollow Bat, Gloomhoot
-- **Rimecrest:** Icewing, Snowy Owl, Frostbeak
-- **Skyspire Steppe:** Gale Bat
-- **Highlands:** Harpy, Griffon, Storm Griffon, Peak Eagle
-- **Riverbanks:** Sky Heron
+- **Sunpetal Downs:** Petalwing, Cropraider, Dawn Crower, Barnhoot
+- **Briarwood:** Hollow Bat, Gloomhoot, Mistletoe Crow
+- **Amber Dunes:** Dune Strider, Bonepicker
+- **Moonfen:** Reed Strider, Fen Crow
+- **Rimecrest:** Icewing, Snowy Owl, Frostbeak, Winter Crow, Royal Waddler
+- **Ember Ruins:** Coal Crow, Cinder Rooster
+- **Glasscoral Shoals:** Pink Stilt
+- **Skyspire Steppe:** Gale Bat, Plains Strider, Weathercock, Stormcrow
+- **The Veilward Rim:** Fog Strider, Omen Crow
+- **Highlands:** Harpy, Griffon, Storm Griffon, Peak Eagle, Ridge Raven, Cliff Cockerel
+- **Riverbanks:** Sky Heron, Marsh Heron
 
-### Bugs, worms and snails (24)
+### Bugs, worms and snails (47)
 
-Bodies in `bodies/bugs.ts`: `spider`, `swarm`, `snail`, `centipede`, `ant`, `worm`, `dragonfly`, `mantis`.
+Bodies in `bodies/bugs.ts`: `spider`, `swarm`, `snail`, `centipede`, `ant`, `worm`, `dragonfly`, `mantis`, `wasp`, `caterpillar`.
 
-- **Sunpetal Downs:** Glowmite Swarm, Sunshell Snail
-- **Briarwood:** Thorn Beetle, Thornback Weaver
-- **Amber Dunes:** Dune Stinger, Glass Scorpion, Dunestinger Matriarch, Sandmaw, Sun Ant
-- **Moonfen:** Dusk Moth, Moonlit Moth, Gloom Moth Queen, Web Lurker, Marsh Darter
-- **Ember Ruins:** Coal Beetle, Magmaw, Ash Crawler
-- **Glasscoral Shoals:** Spray Moth, Tidepool Snail
-- **Skyspire Steppe:** Blade Mantis
-- **Starfall Crater:** Comet Moth
-- **The Veilward Rim:** Aurora Moth
-- **Highlands:** Crag Weaver
+- **Sunpetal Downs:** Glowmite Swarm, Sunshell Snail, Buttercup Lancer, Cabbage Crawler
+- **Briarwood:** Thorn Beetle, Thornback Weaver, Leafroller, Hive Sentry, Twig Stalker
+- **Amber Dunes:** Dune Stinger, Glass Scorpion, Dunestinger Matriarch, Sandmaw, Sun Ant, Sunspike Wasp
+- **Moonfen:** Dusk Moth, Moonlit Moth, Gloom Moth Queen, Web Lurker, Marsh Darter, Sump Snail, Bog Leech, Needlenose, Marsh Mantis
+- **Rimecrest:** Ice Weaver
+- **Ember Ruins:** Coal Beetle, Magmaw, Ash Crawler, Slagworm, Cinder Hornet
+- **Glasscoral Shoals:** Spray Moth, Tidepool Snail, Velvet Sea Slug
+- **Skyspire Steppe:** Blade Mantis, Gale Hornet
+- **Starfall Crater:** Comet Moth, Starlet Grub, Quasar Wasp
+- **The Veilward Rim:** Aurora Moth, Veil Mantis, Fate Spinner
+- **Highlands:** Crag Weaver, Cave Centipede
+- **Riverbanks:** Damselblade, Pebble Snail, Red Leech
 - **Mistveil Isle:** Mist Moth
 
-### Reptiles, toads and drakes (20)
+### Reptiles, toads and drakes (40)
 
-Bodies in `bodies/reptiles.ts`: `hopper`, `lizard`, `croc`, `hydra`, `lizardfolk`.
+Bodies in `bodies/reptiles.ts`: `hopper`, `lizard`, `croc`, `hydra`, `lizardfolk`, `cobra`, `raptor`.
 
-- **Amber Dunes:** Dust Adder, Sunscale Frill
-- **Moonfen:** Fen Hydra
-- **Ember Ruins:** Ember Drakeling, Cinderwing Drake, Cinder Salamander, Ember Toad
-- **Starfall Crater:** Nova Drake, Prismatic Drake
-- **The Veilward Rim:** Gloam Drake, Veil Warden
+- **Sunpetal Downs:** Butter Toad
+- **Briarwood:** Thicket Cobra
+- **Amber Dunes:** Dust Adder, Sunscale Frill, Hooded Asp, Dune Raptor, Saltback Lizard, Oasis Toad
+- **Moonfen:** Fen Hydra, Blackwater Cobra, Bubble Toad, Mudjaw
+- **Ember Ruins:** Ember Drakeling, Cinderwing Drake, Cinder Salamander, Ember Toad, Ember Raptor, Lava Cobra
+- **Glasscoral Shoals:** Banded Sea Snake, Shore Runner
+- **Skyspire Steppe:** Steppe Raptor, Whistling Cobra
+- **Starfall Crater:** Nova Drake, Prismatic Drake, Prism Cobra, Star Raptor
+- **The Veilward Rim:** Gloam Drake, Veil Warden, Mist Raptor
 - **Highlands:** Wyvern, Elder Wyvern
-- **Riverbanks:** Giant Frog, Lizardfolk, Water Serpent, Jade Frog, Mire Toad, Logjaw
+- **Riverbanks:** Giant Frog, Lizardfolk, Water Serpent, Jade Frog, Mire Toad, Logjaw, Reed Cobra, Bellow Toad
 - **Mistveil Isle:** Sunfeather Drake
 
-### Sea creatures (27)
+### Sea creatures (61)
 
-Bodies in `bodies/sea.ts`: `turtle`, `jelly`, `fish`, `ray`, `seahorse`, `octo`, `clam`, `urchin`.
+Bodies in `bodies/sea.ts`: `turtle`, `jelly`, `fish`, `ray`, `seahorse`, `octo`, `clam`, `urchin`, `lobster`, `squid`, `puffer`, `seal`, `nautilus`.
 
 - **Amber Dunes:** Sand Hermit
 - **Moonfen:** Fen Eel
-- **Rimecrest:** Rimeback Tortoise
-- **Glasscoral Shoals:** Coral Crab, Tide Jelly, Reef Eel, Pearl Crab, Tidecrown Crab, Pearl Snapper, Spindle Urchin
-- **Starfall Crater:** Star Jelly
-- **Riverbanks:** Shore Crab
-- **Open Sea:** Kraken, Ghost Whale, Sea Serpent, Giant Crab, Drift Jelly, Storm Ray, Reef Octopus, Brine Seahorse, Abyssal Ray, Sea Guardian, Reefjaw, Lanternfin, Shell Titan, Tide Octo, Moon Jelly
+- **Rimecrest:** Rimeback Tortoise, Floe Walrus, Ice Seal
+- **Glasscoral Shoals:** Coral Crab, Tide Jelly, Reef Eel, Pearl Crab, Tidecrown Crab, Pearl Snapper, Spindle Urchin, Thunderclaw, Cobalt Clipper, Balloon Puffer, Spiral Nautilus, Sandbank Seal, Inkling Squid, Giant Cockle, Rose Urchin
+- **Starfall Crater:** Star Jelly, Cosmic Squid, Orbit Nautilus, Stardrift Ray
+- **The Veilward Rim:** Rift Squid
+- **Riverbanks:** Shore Crab, Brook Crayfish, Brook Turtle
+- **Open Sea:** Kraken, Ghost Whale, Sea Serpent, Giant Crab, Drift Jelly, Storm Ray, Reef Octopus, Brine Seahorse, Abyssal Ray, Sea Guardian, Reefjaw, Lanternfin, Shell Titan, Tide Octo, Moon Jelly, Colossal Squid, Storm Squid, Spinefin Puffer, Coral Puffer, Trench Lobster, Golden Lobster, Tusked Bull Seal, Harbour Seal, Pearl Nautilus, Sunset Nautilus, Tiger Shark, Emerald Barracuda, Sun Ray, Crimson Ray, Crimson Jelly, Glass Jelly, Royal Seahorse, Leatherback
 
-### Ghosts and undead (6)
+### Ghosts and undead (21)
 
-Bodies in `bodies/undead.ts`: `ghost`, `skeleton`, `mummy`, `reaper`.
+Bodies in `bodies/undead.ts`: `ghost`, `skeleton`, `mummy`, `reaper`, `skull`, `armor`.
 
-- **Amber Dunes:** Tomb Wrapper
-- **Moonfen:** Sheetwraith
-- **Ember Ruins:** Cinder Shade
-- **Skyspire Steppe:** Rattlebones
-- **The Veilward Rim:** Veil Reaper
-- **Riverbanks:** Bog Wraith
+- **Amber Dunes:** Tomb Wrapper, Parched Skull
+- **Moonfen:** Sheetwraith, Drowned Knight, Marsh Skull
+- **Rimecrest:** Frozen Knight, Rimeskull
+- **Ember Ruins:** Cinder Shade, Furnace Knight, Burning Skull
+- **Glasscoral Shoals:** Castaway Skull
+- **Skyspire Steppe:** Rattlebones, Hollow Rider
+- **Starfall Crater:** Stargazer Skull, Iron Sentinel
+- **The Veilward Rim:** Veil Reaper, Faceless Armor, Whisper Skull
+- **Highlands:** Fallen Climber
+- **Riverbanks:** Bog Wraith, Old Ferryman
 
-### Giants and living stone (12)
+### Giants and living stone (28)
 
-Bodies in `bodies/giants.ts`: `elemental`, `yeti`, `cyclops`, `troll`.
+Bodies in `bodies/giants.ts`: `elemental`, `yeti`, `cyclops`, `troll`, `gargoyle`, `snowman`, `stonehead`.
 
-- **Rimecrest:** Glacier Golem, Frostbound Colossus
-- **Ember Ruins:** Slag Golem, Magma Brute
-- **Skyspire Steppe:** Pillar Cyclops
-- **Starfall Crater:** Meteor Golem
-- **Highlands:** Rock Golem, Mountain Troll, Frost Titan, Frostmane Yeti, Rune Brute
+- **Briarwood:** Mossy Idol
+- **Amber Dunes:** Buried Idol
+- **Rimecrest:** Glacier Golem, Frostbound Colossus, Snowbound Sentry, Grim Snowman
+- **Ember Ruins:** Slag Golem, Magma Brute, Basalt Gargoyle, Kiln Idol
+- **Glasscoral Shoals:** Sandcastle Idol
+- **Skyspire Steppe:** Pillar Cyclops, Pillar Gargoyle, Toppled Idol
+- **Starfall Crater:** Meteor Golem, Meteor Idol
+- **The Veilward Rim:** Edge Gargoyle, Watching Idol
+- **Highlands:** Rock Golem, Mountain Troll, Frost Titan, Frostmane Yeti, Rune Brute, Cliff Gargoyle, Rockslide Idol, Avalanche Snowman
+- **Riverbanks:** Riverstone Idol
 - **Mistveil Isle:** Totem Golem
 
-### Plants and magical things (33)
+### Plants and magical things (82)
 
-Bodies in `bodies/magic.ts`: `fairy`, `flytrap`, `scarecrow`, `beholder`, `mimic`.
+Bodies in `bodies/magic.ts`: `fairy`, `flytrap`, `scarecrow`, `beholder`, `mimic`, `cactus`, `pumpkin`, `blade`, `cloud`, `urn`, `candle`, `stump`.
 
-- **Sunpetal Downs:** Dewdrop Jelly, Puffcap, Golden Jelly, Hay Haunt
-- **Briarwood:** Mossback, Lantern Cap, Silverbark, Elder Barkwalker, Pollen Pixie, Briar Snapper
-- **Amber Dunes:** Sunbaked Ooze
-- **Moonfen:** Will-o-Lantern, Bog Gloop, Murk Imp
-- **Rimecrest:** Rime Shard, Aurora Shard
-- **Ember Ruins:** Cinder Wisp, Ash Imp, Phoenix Wisp
-- **Glasscoral Shoals:** Sea Glass
-- **Skyspire Steppe:** Kite Imp, Zephyr Wisp
-- **Starfall Crater:** Star Shardling, Glint Wisp, Prism Heart, Astral Gazer
-- **The Veilward Rim:** Veil Imp, Hollow Crystal, Mistwood, Void Treant, False Chest
+- **Sunpetal Downs:** Dewdrop Jelly, Puffcap, Golden Jelly, Hay Haunt, Patchgourd, Stumpling, Drizzlepuff, Cream Crock, Daisy Sprite
+- **Briarwood:** Mossback, Lantern Cap, Silverbark, Elder Barkwalker, Pollen Pixie, Briar Snapper, Rotstump, Hexgourd, Briar Blade, Wax Warden, Grove Sprite
+- **Amber Dunes:** Sunbaked Ooze, Spinepear, Old Prickle, Relic Urn, Cursed Scimitar, Dust Devil
+- **Moonfen:** Will-o-Lantern, Bog Gloop, Murk Imp, Fen Candle, Fogbank, Peat Stump, Rushlight Sprite, Bogle Gourd, Fen Cauldron
+- **Rimecrest:** Rime Shard, Aurora Shard, Icicle Blade, Hailcloud, Blueflame Candle
+- **Ember Ruins:** Cinder Wisp, Ash Imp, Phoenix Wisp, Smelter Urn, Obsidian Blade, Charstump, Smogling, Tallow Fiend
+- **Glasscoral Shoals:** Sea Glass, Barnacle Amphora, Drowned Cutlass, Sea Breezeling
+- **Skyspire Steppe:** Kite Imp, Zephyr Wisp, Stormcloudling, Nomad Blade, Shepherd Candle
+- **Starfall Crater:** Star Shardling, Glint Wisp, Prism Heart, Astral Gazer, Nebulet, Starblade, Urn of Night, Lesser Gazer
+- **The Veilward Rim:** Veil Imp, Hollow Crystal, Mistwood, Void Treant, False Chest, Riftblade, Gloomgourd, Last Candle, World's-End Stump, Hungry Casket
+- **Highlands:** Thunderhead
+- **Riverbanks:** Willow Stump, River Jug, Reed Sprite, April Shower
 - **Mistveil Isle:** Opal Slime, The Mistveil Sovereign
