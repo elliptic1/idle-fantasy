@@ -1,5 +1,5 @@
 // The lava fields from the airship at several altitudes (?alts=0,0.5,1&hour=23&spots=seed:region:dx:dy,...):
-// one column per altitude, one row per spot. Real World view, no fights.
+// one column per altitude (0 low .. 1 the highest view), one row per spot. Real World view, no fights.
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
 import { lighting } from '../../src/dimensional/mode';
@@ -34,8 +34,7 @@ for (let row = 0; row < spots.length; row++) {
   Object.assign(g.world!, { p, f: tangent(p, f) });
   W.pole = tangent(p, W.pole ?? f);
   for (let col = 0; col < alts.length; col++) {
-    W.altitudeGoal = alts[col];
-    step(60, 1 / 30); W.scout.set('walk', true); step(2, 1 / 30);
+    step(60, 1 / 30); W.scout.nudge(4 * alts[col] - W.scout.goal); W.scout.level = W.scout.goal; step(2, 1 / 30);
     for (let k = 0; k < 34; k++) { const t0 = performance.now(); w.update(1e-4, 0); w.draw(); ms.push(performance.now() - t0); W.g3.lavaFar?.build(400, true); }   // the far cells and lava fill in
     out.drawImage(wc, col * FW, row * FH, FW, FH);
     console.log('shot', row, col, 'level', W.scout.level, 'ground ms', W.perf.ground.toFixed(1), 'worst', Math.max(...ms.splice(0)).toFixed(0), 'flight', !!W.flight);

@@ -247,20 +247,6 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #look-around, #share-x, #audio-mix { color: #aab4dc; }
 #look-around.held { color: #ffe38b; }
 #audio-mix[aria-expanded="true"] { color: #ffe38b; background: var(--win-gold); }
-/* The airship's altitude slider (ui/altitude.ts), on the left edge while flying. */
-.altitude {
-  position: absolute; left: calc(var(--sa-left, 0px) + var(--pad)); top: 36%; z-index: 1; width: 44px;
-  padding: var(--px) 0 calc(2 * var(--px)); display: grid; justify-items: center; pointer-events: auto;
-}
-.altitude[hidden] { display: none; }
-#game:not([data-panel="world"]) .altitude { visibility: hidden; }
-/* A turned horizontal slider: older WebViews have no vertical one. */
-.altitude-track { position: relative; width: 40px; height: min(170px, 26dvh); }
-.altitude-track input {
-  position: absolute; left: 50%; top: 50%; width: min(170px, 26dvh); height: 40px; margin: 0;
-  transform: translate(-50%, -50%) rotate(-90deg); accent-color: var(--gold); cursor: pointer; touch-action: none;
-}
-.altitude output { color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); font-variant-numeric: tabular-nums; }
 /* The volume sliders open beside the strip, level with their button and below the encounter label. */
 .audio-mixer {
   position: absolute; top: 123px; right: calc(100% + 2 * var(--px)); z-index: 1; width: 200px;

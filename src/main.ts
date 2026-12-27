@@ -81,7 +81,6 @@ import { gearDetails } from './ui/gearDetails';
 import { gearDetailsView } from './ui/gearDetailsView';
 import { handleBack, pushBack } from './ui/backstack';
 import { initAudioMixer } from './ui/audioMixer';
-import { initAltitude } from './ui/altitude';
 import { afterLevelUp, spellRankUps, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
@@ -3147,7 +3146,6 @@ initAudioMixer(byId('audio-mix'), byId('audio-mixer'), {
     analytics.settingChange(`volume_${channel}`, String(Math.round(level * 100)));
   },
 });
-const syncAltitude = initAltitude(byId('altitude'), world);
 /** Drag (px) for one doubling of the view: about 150 px covers low chase camera to wide. */
 const THUMB_PX = 60;
 let thumb: { id: number; y: number; moved: number } | null = null, thumbMoved = 0;
@@ -3492,7 +3490,6 @@ function frame(now: number) {
     world.update(dt, input);
     syncHoldChip();
     syncDoor();
-    syncAltitude();
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
     peacefulView.hidden = zoomThumb.hidden = lookThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
     if (inside) endLook();

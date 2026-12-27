@@ -197,6 +197,7 @@ for (const how of ['on foot', 'at sea', 'in the airship'] as const) test(`lookin
     if (how === 'in the airship') {
       const to = walk(w.pos, w.heading, 4000).p;
       g.world!.vehicles = { ...g.world!.vehicles, m: 1, airship: 1 };
+      g.world!.dest = { id: 'far', name: 'afar', p: to };   // (with nowhere to go it would set down here)
       W.flight = { to, name: 'afar', phase: 1, alt: 1, land: to, route: [to] };
     }
     return track(w, looks);

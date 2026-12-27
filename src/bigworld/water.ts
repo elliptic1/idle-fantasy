@@ -30,7 +30,7 @@ export const WADE_SPEED = 0.55;
 export const CANOE_SPEED = 1;
 export const SHIP_SPEED = 1.3;
 /** The airship cruises this much faster than walking, and only for walks longer than FLY_MIN tiles. */
-export const AIR_SPEED = 2.5;
+export const AIR_SPEED = 5;
 export const FLY_MIN = 160;
 
 /** Unlocked vehicles, as saved (WorldSave.vehicles). `m` marks a save the migration has looked at. */

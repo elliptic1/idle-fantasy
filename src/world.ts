@@ -174,11 +174,18 @@ const PX_REF = 18, PROP_K = 1.25;
 /** The party's screen column; its feet stand on row PARTY_Y. */
 const VIEW_X = 90;
 const ZOOM_KEY = 'idle-fantasy.zoom';
-/** The airship's altitude 0..1 (the slider, Todd 2026-12-26), kept from flight to flight like the zoom. */
-const ALTITUDE_KEY = 'idle-fantasy.altitude';
-const ALTITUDE_DEFAULT = 0.4;
-/** Scout camera levels between the lowest flight and the highest. */
-const AIR_LEVELS = 3;
+/** The view the airship cruises at (a scout level 1..4), kept from flight to flight like the zoom. */
+const AIR_VIEW_KEY = 'idle-fantasy.air-view';
+/**
+ * The airship's height is the zoom (Todd 2026-12-27: "when you zoom out, the airship goes up with you for a little bit
+ * at least"): it climbs this share of the way with the camera, which leaves it behind for the rest, so it shrinks a little.
+ */
+const AIR_CLIMB = 0.6;
+/**
+ * It holds its height over hills and valleys while they take up no more than this share of the drop below it, and
+ * meanwhile settles toward its usual height over the land this slowly (tiles of altitude a second).
+ */
+const AIR_ROOM = 0.75, AIR_DRIFT = 0.5;
 /** On deck: screen px per tile the party's lamps reach by. */
 const DECK_LAMP_PX = 22;
 /**
@@ -723,7 +730,7 @@ export class World {
   /** The airship in the air: where to, the phase (0 lift-off, 1 cruise, 2 landing), height 0..1, the
    *  landing (clear ground, airship.ts), the waypoints still ahead (round the storms) and whether the
    *  landing has been checked on the live chart. */
-  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean; manual?: boolean; viewReady?: boolean; zoom?: number } | null = null;
+  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean; manual?: boolean; viewReady?: boolean; zoomed?: boolean; back?: number; zoom?: number } | null = null;
   private nextFlyCheck = 0;
   /**
    * Ships and ports (ports.ts, Todd 2026-12-15): the sea trip planned for the current destination and
@@ -802,8 +809,8 @@ export class World {
   private shotBox: { x0: number; x1: number; y0: number; y1: number; d: number; w: number }[] = [];
   /** Scout camera (t419u): rise from the walking view to hilltop and bird's-eye, then hand over to the map. */
   readonly scout = new ScoutCam();
-  /** The airship's altitude the player set, 0 (over the treetops) .. 1 (over the peaks). */
-  private altitudeGoal = ALTITUDE_DEFAULT;
+  /** The scout level the airship cruises at: where the player last left it in flight. */
+  private airView = 1;
   /** The map's terrain as seen by the scout camera on its way to the map (drawMapGround). */
   private mapGround: { el: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array } | null = null;
   /** Label candidates gathered while drawing the scout view this frame. */
@@ -861,6 +868,8 @@ export class World {
   private zoomGoal = 0;
   private drawClock = 0;
   private h0 = -1;
+  /** Altitude of the ground right under the party (tiles); in the airship the view (h0) needn't follow it. */
+  private under = 0;
   private room = 1;
   private walkT = 0;
   /** [level-gap] The live walk multiplier in outgrown lands (level-gap.ts travelSpeed), eased. */
@@ -1047,8 +1056,7 @@ export class World {
     this.g3 = new Ground3D(this.ground);
     this.hf = new Heightfield(game.seed);
     try {
-      const a = localStorage.getItem(ALTITUDE_KEY), n = Number(a);
-      if (a !== null && Number.isFinite(n)) this.altitudeGoal = clamp(n, 0, 1);
+      this.airView = clamp(Math.round(Number(localStorage.getItem(AIR_VIEW_KEY))) || 1, 1, LEVEL.high);
     } catch { /* private mode */ }
     try { this.zoomGoal = this.zoom = clamp(Number(localStorage.getItem(ZOOM_KEY) ?? 0) || 0, ZOOM_CHASE, 1); } catch { /* private mode */ }
     const w = game.world;
@@ -1581,7 +1589,8 @@ export class World {
     this.walkChart.update(focus);
     // The next chart is built in the frame's spare time: 3 ms on top of a frame already near its limit dropped it,
     // about one frame in eight on a walk (Todd 2026-12-27).
-    this.chart.update(focus, this.inside || !(this.perf.peak > FRAME_LO) ? BUILD_MS : 1);
+    // (The airship crosses it in under two seconds: there it always gets its time, or it ends in one long frame.)
+    this.chart.update(focus, this.flight ? 5 : this.inside || !(this.perf.peak > FRAME_LO) ? BUILD_MS : 1);
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { if (this.arrival) this.endArrival(); this.updateInside(dt); return; }
     if (!steer) this.arrivalSteered = false;
@@ -1596,9 +1605,7 @@ export class World {
     this.syncShip();
     if (this.vscene) this.updateVehicleScene(dt);
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
-    // The airship's altitude lifts the camera with it, eased, from lift-off to landing.
-    const climb = this.flight ? this.altitudeGoal * AIR_LEVELS * this.flight.alt : 0, left = climb - this.scout.floor;
-    this.scout.raise(Math.abs(left) < 0.004 ? climb : this.scout.floor + left * Math.min(1, dt * 2.5));
+    this.scout.home = this.flight ? this.airView : 0;
     this.scout.step(dt, { battle: !this.peacefulView && (!!this.battle || !!this.arrival || !!this.chat || !!this.vscene), steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
     if (this.lookout) { this.updateLookout(dt); return; }
@@ -4554,8 +4561,14 @@ export class World {
   private updateFlight(dt: number, steer: number) {
     const fl = this.flight!, w = this.game.world!, d = w.dest;
     if (!fl.viewReady) {
-      fl.viewReady = true;
-      if (!this.peacefulView && this.scout.goal < this.scout.floor + 1) this.scout.nudge(this.scout.floor + 1 - this.scout.goal, false);
+      // The view climbs with the ship as it lifts off, up to where the player had it on the last flight.
+      fl.back ??= this.scout.goal;
+      const up = this.airView * fl.alt - this.scout.goal;
+      if (up > 0) this.scout.nudge(up, false);
+      fl.viewReady = fl.phase > 0;
+    } else if (fl.zoomed && this.scout.goal !== this.airView && this.scout.goal >= 1 && this.scout.goal <= LEVEL.high && Number.isInteger(this.scout.goal)) {
+      this.airView = this.scout.goal;
+      try { localStorage.setItem(AIR_VIEW_KEY, String(this.airView)); } catch { /* private mode */ }
     }
     this.scout.touch();
     if (fl.phase === 0 && (fl.alt = Math.min(1, fl.alt + dt / 2.2)) >= 1) fl.phase = 1;
@@ -4622,6 +4635,7 @@ export class World {
       this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
       if (!this.peacefulView) this.scout.set('walk');
+      else if (this.scout.goal > (fl.back ?? 0)) this.scout.nudge((fl.back ?? 0) - this.scout.goal, false);
       this.sidestep.reset(); this.haulRig.release(); this.shove = null;
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
@@ -5956,7 +5970,7 @@ export class World {
       // From the airship the light falls on the ground below, where the shadows run out from, not on the deck's spot on screen.
       // (Zoomed in to stand on the deck, the lamps light the deck: its row and its size, whatever the altitude.)
       const cam = this.camera, deck = this.onDeck, crewY = stand.reduce((t, h) => t + (h?.y ?? 0), 0) / stand.filter(Boolean).length;
-      const land = this.flight ? rowAt(cam, cam.dp) : crewY, feetY = land + (crewY - land) * deck, px = pxAt(cam, cam.dp);
+      const land = this.flight ? rowAt(cam, cam.dp, this.under - this.h0) : crewY, feetY = land + (crewY - land) * deck, px = pxAt(cam, cam.dp);
       drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, lit, feetY, px + (DECK_LAMP_PX - px) * deck, this.staffBeam(cam, lit));
       ctx.drawImage(this.lightMap, 0, 0, W, H);
     } else {
@@ -6017,8 +6031,9 @@ export class World {
   zoomBy(f: number, held = false) {
     if (this.flight && f > 0) {
       let delta = Math.log2(f);
-      if (this.scout.goal > this.scout.floor || (delta < 0 && (this.flight.zoom ?? this.zoomGoal) >= 0.999)) {
-        const scoutDelta = delta > 0 ? Math.min(delta, this.scout.goal - this.scout.floor) : delta;
+      this.flight.viewReady = this.flight.zoomed = true;
+      if (this.scout.goal > 0 || (delta < 0 && (this.flight.zoom ?? this.zoomGoal) >= 0.999)) {
+        const scoutDelta = delta > 0 ? Math.min(delta, this.scout.goal) : delta;
         this.scout.nudge(-scoutDelta, held);
         delta -= scoutDelta;
       }
@@ -6035,23 +6050,23 @@ export class World {
   }
   /** Double tap: close <-> wide (from the low chase camera, back to close). */
   toggleZoom() {
-    if (this.scout.pulledOut) { this.scout.set('walk'); return; }
-    const from = this.flight?.zoom ?? this.zoomGoal;
+    if (this.flight) {   // low over the land <-> cruising
+      this.flight.viewReady = true;
+      if (this.scout.goal > 0) this.scout.set('walk');
+      else { this.flight.zoom = 0; this.scout.nudge(this.airView, false); }
+      return;
+    }
+    if (this.scout.up) { this.scout.set('walk'); return; }
+    const from = this.zoomGoal;
     const to = from > 0.5 || from < -0.05 ? 0 : 1;
     this.zoomBy(Math.pow(2, (from - to) / 0.8));
   }
-  /** The airship's altitude for its slider: 0..1 and in paces over the ground; null while not flying. */
-  get altitude(): { at: number; paces: number } | null {
-    if (!this.flight || this.inside) return null;
-    const c = scoutCamera(camAt(0), 1 + this.altitudeGoal * AIR_LEVELS);
-    return { at: this.altitudeGoal, paces: Math.round(this.airLift(this.altitudeGoal) * c.heroScale / pxAt(c, c.dp)) };
-  }
-  setAltitude(at: number) {
-    this.altitudeGoal = clamp(at, 0, 1);
-    try { localStorage.setItem(ALTITUDE_KEY, String(this.altitudeGoal)); } catch { /* private mode */ }
-  }
   /** Two-finger drag (logical px, up negative) climbs or descends the scout camera (t419u). */
-  scoutDrag(dy: number) { if (!this.inside) this.scout.nudge(-dy / 110); }
+  scoutDrag(dy: number) {
+    if (this.inside) return;
+    if (this.flight) this.flight.viewReady = this.flight.zoomed = true;
+    this.scout.nudge(-dy / 110);
+  }
   /** Fingers lifted after a pinch or drag: the scout camera settles on a stop. */
   scoutRelease() { this.scout.release(); }
   /** Back from the map zoomed all the way in: the world seen from bird's-eye (t419u). */
@@ -6294,6 +6309,12 @@ export class World {
     else if (!staged && this.stageT === 0) this.ring = null;
     let ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
     if (sw > 0) ht += (this.arrivalSite!.alt - ht) * sw;   // the shot stands on the landmark's own ground
+    this.under = ht;
+    if (this.flight && this.h0 >= 0) {
+      // Aloft, the view and the ship keep their height over mountains and valleys, unless one takes up most of the drop.
+      const room = this.airRoom(cam), h = this.h0 + clamp(ht - this.h0, -AIR_DRIFT * dt, AIR_DRIFT * dt);
+      ht = clamp(h, ht - room, ht + room);
+    }
     this.h0 = this.h0 < 0 ? ht : this.h0 + (ht - this.h0) * Math.min(1, dt * 5);
     const h0 = this.h0;
     const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
@@ -7291,7 +7312,7 @@ export class World {
       // Along the planned way (the long route, round a range unless the pass is quicker), then straight on.
       // The route is painted after the party. Leave the airborne sprite clear of dots.
       const ship = this.flight && spotOf(p);
-      const shipY = ship ? ship.y - lift * scale : 0;
+      const shipY = ship ? this.airRow(ship.y) - lift * scale : 0;
       const way = [...(this.wayAhead() ?? [p]), dest.p];
       const gap = Math.max(1.5, Math.min(cam.dp, 350) / 14), off = (this.clock * 3) % gap;
       ctx.globalAlpha = 0.9 * ov;
@@ -7326,7 +7347,7 @@ export class World {
       const pulse = 0.5 + 0.5 * Math.sin(this.clock * 4), r = 7 + pulse * 3;
       ctx.globalAlpha = k * (0.55 + 0.35 * pulse);
       ctx.strokeStyle = '#fff6c2'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.ellipse(CX, feet - 1, r * 1.6, r * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(CX, (this.flight ? rowAt(cam, cam.dp, this.under - this.h0) : feet) - 1, r * 1.6, r * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = k;
       const markerHeight = this.flight ? (212 + lift) * scale : 30 * cam.heroScale;
       const by = feet - markerHeight - 16 - Math.round(pulse * 2);
@@ -7621,7 +7642,7 @@ export class World {
   /** 0..1: how far the player has zoomed in past the whole airship to stand on its deck. */
   private get onDeck() {
     if (!this.flight) return 0;
-    const t = clamp(-this.zoom, 0, 1) * (1 - clamp(this.scout.above, 0, 1)) * this.flight.alt;
+    const t = clamp(-this.zoom, 0, 1) * (1 - clamp(this.scout.level, 0, 1)) * this.flight.alt;
     return t * t * (3 - 2 * t);
   }
   /** Zoomed in on the deck, is this spot of the screen on the ship or its crew (and not the land behind them)? */
@@ -7631,10 +7652,12 @@ export class World {
     return onShip(this.deck?.yaw ?? 0, (x - CX) / scale, (y - this.feetRow()) / scale + lift);
   }
   // Keep the full balloon in view until the player zooms in on the deck.
-  // The camera climbs with the ship, so the ship keeps its size while its shadow shrinks with the land below.
+  // The ship climbs with the camera part of the way (AIR_CLIMB), so it shrinks far less than the land and its shadow.
   private airFrame() {
-    const alt = this.flight?.alt ?? 0, float = Math.round(35 + (this.airLift(this.scout.floor / AIR_LEVELS) - 35) * alt);
-    const cam = this.camera, near = scoutCamera(camAt(this.zoom), Math.min(this.scout.above, 4)), hs = near.heroScale;
+    const alt = this.flight?.alt ?? 0, level = Math.min(this.scout.level, LEVEL.high), climb = level * AIR_CLIMB * alt;
+    // Sprite px it floats over its shadow.
+    const float = Math.round(35 + (46 + 27 * climb) * alt);
+    const cam = this.camera, near = scoutCamera(camAt(this.zoom), level - climb), hs = near.heroScale;
     const overview = Math.min(hs * 1.14, (PARTY_Y - 58) / (float + 212)), deck = this.onDeck;
     // On deck the row is set on the screen, whatever the altitude: the balloon extends above it.
     const scale = overview + (ON_DECK.scale - overview) * deck, rise = float * overview * (1 - deck) + (PARTY_Y - ON_DECK.y) * deck;
@@ -7645,17 +7668,19 @@ export class World {
       shadowScale: overview * Math.sqrt(Math.min(1, pxAt(cam, cam.dp) / pxAt(near, near.dp))),   // (its true size would be a dot)
     };
   }
-  /** Sprite px the ship floats over its shadow at altitude `at` (0..1). */
-  private airLift(at: number) { return 81 + 80 * at; }
+  /** Screen row under the ship's hull, given the ground's there: aloft it holds its own height over hills and valleys. */
+  private airRow(ground: number) { return ground + (this.feetRow() - ground) * (this.flight?.alt ?? 0); }
+  /** Tiles the ground under the ship may rise or fall before the ship has to climb or sink with it. */
+  private airRoom(cam: Cam) { return this.flight ? AIR_ROOM * this.airFrame().over * this.flight.alt / (cam.vz * pxAt(cam, cam.dp)) : 0; }
 
   /** The airship in flight: its shadow on the ground under it, and the ship lifted by its height. */
   private drawAirship(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean, rig?: Rig, tall?: number) => void, bs: { d: number; x: number; y: number } | null) {
     const fl = this.flight!, ctx = this.ctx;
     const { lift, scale, shadowScale } = this.airFrame();
     const scene = this.deck ?? this.deckScene(0), spots = crewSpots(scene, this.deckSpots);
-    // On deck the ship holds its row: a cliff passing underneath doesn't jolt it.
+    // The ship holds its row: a cliff passing underneath doesn't jolt it.
     const ground = bs;
-    if (bs) bs = { ...bs, y: bs.y + (this.feetRow() - bs.y) * this.onDeck };
+    if (bs) bs = { ...bs, y: this.airRow(bs.y) };
     if (bs) for (let i = 0; i < 4; i++) {
       this.heroAt[i] = { x: bs.x + spots[i].x * scale, y: bs.y + (spots[i].y - lift) * scale, d: bs.d };
     }

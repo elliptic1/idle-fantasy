@@ -426,16 +426,15 @@ test('zooming in during flight brings the crew closer and stays below scout view
   const to = walk(w.pos, w.heading, 1800).p;
   g.world!.dest = { id: 'far', name: 'Far Meadow', p: to };
   W.takeOff(to, 'Far Meadow', to, [to]);
-  w.update(0.25, 0);
-  assert.equal(W.scout.goal, 1);
-  for (let i = 0; i < 16; i++) w.update(0.25, 0);
+  for (let i = 0; i < 17; i++) w.update(0.25, 0);
+  assert.equal(W.scout.goal, 1, 'the view climbs with the ship');
   const farScale = W.airFrame().scale;
 
   w.zoomBy(8, true);
   w.scoutRelease();
   for (let i = 0; i < 10; i++) w.update(0.25, 0);
   w.draw();
-  assert.ok(W.scout.goal === W.scout.floor && W.scout.above < 0.01, 'down to the ship, which keeps its altitude');
+  assert.ok(W.scout.goal === 0 && W.scout.level < 0.01, 'down low with the ship');
   assert.ok(W.airFrame().scale >= farScale * 2);
   for (const hero of W.heroAt) {
     assert.ok(hero.x > 12 && hero.x < 168 && hero.y > 80 && hero.y < 290, 'crew stays inside the close view');
@@ -443,63 +442,77 @@ test('zooming in during flight brings the crew closer and stays below scout view
   assert.equal(w.zoomLevel, 0, 'airship zoom leaves the walking preference alone');
 });
 
-test('zoomed all the way in, the view is on deck at any altitude: same ship, crew in view, horizon over the bow', () => {
-  const { g, w, W } = liveWorld();
+/** Aloft on a long flight over flat ground, with a draw to settle the frame. */
+function aloft() {
+  const world = liveWorld(), { g, w, W } = world;
   const to = walk(w.pos, w.heading, 1800).p;
   g.world!.dest = { id: 'far', name: 'Far Meadow', p: to };
   W.takeOff(to, 'Far Meadow', to, [to]);
-  const frames = [0, 0.4, 1].map(alt => {
-    w.setAltitude(alt);
-    for (let i = 0; i < 30; i++) w.update(0.25, 0);
-    w.zoomBy(64, true); w.scoutRelease();
-    for (let i = 0; i < 20; i++) w.update(0.25, 0);
-    W.zoom = W.flight.zoom;   // (eased over drawn frames)
-    w.draw();
-    const f = W.airFrame(), c = w.camera, horizon = horizonRow(c), deckRow = PARTY_Y - f.lift * f.scale;
-    for (const hero of W.heroAt) assert.ok(hero.x > 20 && hero.x < 160 && hero.y > 130 && hero.y < 275, `altitude ${alt}: a hero at ${hero.x}, ${hero.y}`);
-    assert.ok(horizon > 85 && horizon < deckRow - 48 * f.scale + 20, `altitude ${alt}: horizon at row ${horizon}`);
-    assert.ok(W.overDeck(W.heroAt[0].x, W.heroAt[0].y - 10) && !W.overDeck(90, 100), 'the crew is on the ship, the sky is not');
-    const row = W.heroAt[0].y, h0 = W.h0;
-    W.h0 = h0 - 6; w.draw();   // the ground under the ship steps up
-    assert.ok(Math.abs(W.heroAt[0].y - row) < 6, `altitude ${alt}: a cliff underneath moves the crew from ${row} to ${W.heroAt[0].y}`);
-    return { scale: f.scale, deckRow, px: c.f / c.dp };
-  });
-  for (const f of frames) {
-    assert.ok(Math.abs(f.scale - frames[0].scale) < 0.02, 'the ship is the same size');
-    assert.ok(Math.abs(f.deckRow - frames[0].deckRow) < 1, 'and in the same place');
-  }
-  assert.ok(frames[0].px > frames[1].px * 2 && frames[1].px > frames[2].px * 2, 'while the land below falls away');
+  for (let i = 0; i < 20; i++) w.update(0.25, 0);
+  w.draw();
+  return world;
+}
+
+test('zoomed all the way in, the view is on deck: crew in view, horizon over the bow, no jolt from the land below', () => {
+  const { w, W } = aloft();
+  w.zoomBy(64, true); w.scoutRelease();
+  for (let i = 0; i < 20; i++) w.update(0.25, 0);
+  W.zoom = W.flight.zoom;   // (eased over drawn frames)
+  w.draw();
+  const f = W.airFrame(), horizon = horizonRow(w.camera), deckRow = PARTY_Y - f.lift * f.scale;
+  for (const hero of W.heroAt) assert.ok(hero.x > 20 && hero.x < 160 && hero.y > 130 && hero.y < 275, `a hero at ${hero.x}, ${hero.y}`);
+  assert.ok(horizon > 85 && horizon < deckRow - 48 * f.scale + 20, `horizon at row ${horizon}`);
+  assert.ok(W.overDeck(W.heroAt[0].x, W.heroAt[0].y - 10) && !W.overDeck(90, 100), 'the crew is on the ship, the sky is not');
+  const row = W.heroAt[0].y;
+  W.h0 -= 6; w.draw();   // the ground under the ship steps up
+  assert.ok(Math.abs(W.heroAt[0].y - row) < 1, `a cliff underneath moves the crew from ${row} to ${W.heroAt[0].y}`);
   w.zoomBy(1 / 4, true); w.scoutRelease();
   for (let i = 0; i < 20; i++) w.update(0.25, 0);
   W.zoom = W.flight.zoom;
   assert.equal(W.onDeck, 0, 'pinching out shows the whole airship again');
 });
 
-test('the altitude slider: higher shrinks the land and not the ship, pinching leaves it alone, landing comes back down', () => {
-  const { g, w, W } = liveWorld();
-  assert.equal(w.altitude, null, 'nothing to set on foot');
-  const to = walk(w.pos, w.heading, 1800).p;
-  g.world!.dest = { id: 'far', name: 'Far Meadow', p: to };
-  W.takeOff(to, 'Far Meadow', to, [to]);
-  const at = (a: number) => {
-    w.setAltitude(a);
-    for (let i = 0; i < 30; i++) w.update(0.25, 0);
+test('the zoom is the airship\'s height: out climbs, in sinks toward the ground, landing gives the walking view back', () => {
+  const { w, W } = aloft();
+  const at = (level: number) => {
+    w.zoomBy(Math.pow(2, W.scout.goal - level), true); w.scoutRelease();
+    for (let i = 0; i < 20; i++) w.update(0.25, 0);
     w.draw();
-    return { px: w.camera.f / w.camera.dp, ...W.airFrame(), paces: w.altitude!.paces };
+    const px = w.camera.f / w.camera.dp, f = W.airFrame();
+    return { level: W.scout.level, tiles: f.over / px, scale: f.scale };
   };
-  const low = at(0), usual = at(0.4), high = at(1);
-  assert.ok(low.px > usual.px * 2 && usual.px > high.px * 2, 'the land falls away');
-  assert.ok(low.paces * 2 < usual.paces && usual.paces * 2 < high.paces, `${low.paces} < ${usual.paces} < ${high.paces} paces`);
-  assert.ok(Math.abs(high.scale - low.scale) < 0.01, 'the ship keeps its size');
-  assert.ok(high.lift > low.lift && high.shadowScale < low.shadowScale / 2, 'far over its little shadow');
-  w.zoomBy(4, true); w.scoutRelease();
-  assert.equal(w.altitude!.paces, high.paces);
-  at(1);
-  assert.ok(Math.abs(W.scout.level - W.scout.floor) < 0.01 && W.scout.floor === 3, 'zooming in never lowers it');
+  const views = [4, 3, 2, 1, 0].map(at);
+  assert.deepEqual(views.map(v => v.level), [4, 3, 2, 1, 0]);
+  for (let i = 1; i < 5; i++) assert.ok(views[i].tiles < views[i - 1].tiles / 1.7, `height ${views[i - 1].tiles.toFixed(1)} then ${views[i].tiles.toFixed(1)} tiles`);
+  assert.ok(views[0].scale > views[4].scale * 0.5, 'the ship stays easy to see');
+  at(2); at(2);   // (out of the closest view first, then up)
+  assert.equal(W.airView, 2, 'the next flight climbs back to here');
+  w.scoutLeaveMap();
+  assert.equal(W.scout.level, 2, 'the map opened and closed: still up there');
   W.flight.land = w.pos; W.flight.route = [w.pos]; W.flight.checked = true; W.flight.phase = 2;
   for (let i = 0; i < 40; i++) { W.nextEnemy = 1e9; w.update(0.25, 0); W.battle = null; }
   assert.equal(W.flight, null);
-  assert.equal(w.altitude, null);
-  assert.equal(W.scout.floor, 0);
   assert.equal(W.scout.goal, 0, 'the walking view again');
+});
+
+test('high up, the airship holds its height over a mountain; it climbs only when the mountain nears it', () => {
+  const { w, W } = aloft();
+  const real = W.g3.altAt.bind(W.g3);
+  let hill = 0;
+  W.g3.altAt = (c: unknown, x: number, y: number) => real(c, x, y) + hill;
+  const cross = (height: number) => {   // up one side, 8 s, and down the other
+    const h: number[] = [], rows: number[] = [];
+    for (let i = 0; i <= 80; i++) { hill = height * Math.sin(Math.PI * i / 80); W.clock += 0.1; w.draw(); h.push(W.h0); rows.push(W.heroAt[0].y); }
+    hill = 0;
+    return { rise: Math.max(...h) - Math.min(...h), row: Math.max(...rows) - Math.min(...rows) };
+  };
+  w.zoomBy(1 / 2, true); w.scoutRelease();
+  for (let i = 0; i < 20; i++) w.update(0.25, 0);
+  const high = cross(40);
+  assert.ok(high.rise < 5, `rose ${high.rise.toFixed(1)} tiles over a mountain of 40`);
+  assert.ok(high.row < 1, 'and stays put on the screen');
+  w.zoomBy(4, true); w.scoutRelease();
+  for (let i = 0; i < 20; i++) w.update(0.25, 0);
+  W.zoom = 0; w.draw();
+  assert.ok(cross(40).rise > 25, 'skimming the land, it has to climb over');
 });

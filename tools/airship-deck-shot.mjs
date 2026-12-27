@@ -1,8 +1,8 @@
-// The airship's close zoom (Todd 2026-12-27): boots the real game at phone size, flies, zooms all the way in at the
-// lowest, usual and highest altitude, by day and by night, and saves each view. Exit 1 on a page error or when
+// The airship's close zoom (Todd 2026-12-27): boots the real game at phone size, flies, zooms all the way in
+// (or to the LEVELS given), by day and by night, and saves each view. Exit 1 on a page error or when
 // a hero is off the deck view (behind the top HUD, the tab bar or a screen edge).
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/airship-deck-shot.mjs [outdir]
-//   GL=gl-egl (a real GPU; default: SwiftShader); HOURS=11,0; ZOOMS=-1 (-1 closest .. 1 wide); ALTS=0,0.4,1; TURN=0 (rad)
+//   GL=gl-egl (a real GPU; default: SwiftShader); HOURS=11,0; ZOOMS=-1 (-1 closest .. 1 wide); LEVELS=0 (0 low .. 4 highest); TURN=0 (rad)
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -35,22 +35,21 @@ try {
       w.update = (dt, steer) => { w.enemy = null; w.nextEnemy = 1e12; w.treasure = null; w.nextChest = 1e12; w.wander = null; w.talk = null; w.chat = null; w.arrival = null; orig(dt, steer); };
       // Aloft for good: a fresh trip for every shot (the game clock is stepped by hand, so no waiting).
       w.enterInterior = () => false;   // no wreck or town on the way
-      window.__fly = (zoom, alt, turn) => {
+      window.__fly = (zoom, level, turn) => {
         const p = w.pos, f = w.heading, to = p.map((v, i) => v * Math.cos(0.4) + f[i] * Math.sin(0.4));
         w.flight = { to, name: 'afar', phase: 1, alt: 1, land: to, route: [to], zoom };
-        w.setAltitude(alt);
         if (turn && !w.__turned) { w.__turned = true; const d = w.deckScene.bind(w); w.deckScene = dt => { const s = d(dt); s.yaw = turn; return s; }; }
-        for (let i = 0; i < 80; i++) { if (i === 40) { w.zoomBy(64, true); w.scoutRelease(); w.flight.zoom = zoom; } w.flight.phase = 1; w.flight.alt = 1; w.update(0.1, 0); if (!w.flight) throw new Error('landed'); }
+        for (let i = 0; i < 80; i++) { if (i === 40) { w.flight.viewReady = true; w.scout.nudge(level - w.scout.goal, false); w.flight.zoom = zoom; } w.flight.phase = 1; w.flight.alt = 1; w.update(0.1, 0); if (!w.flight) throw new Error('landed'); }
       };
     });
-    for (const zoom of list(process.env.ZOOMS, '-1')) for (const alt of list(process.env.ALTS, '0,0.4,1')) {
+    for (const zoom of list(process.env.ZOOMS, '-1')) for (const alt of list(process.env.LEVELS, '0')) {
       await page.evaluate(a => window.__fly(...a), [zoom, alt, +(process.env.TURN ?? 0)]);
       await page.waitForTimeout(500);   // a few real frames
       const s = await page.evaluate(() => { const w = window.__idle.world, c = w.camera; return { hy: +c.hy.toFixed(1), px: +(c.f / c.dp).toFixed(2), dp: +c.dp.toFixed(1), frame: w.airFrame(), heroes: w.heroAt.map(h => [Math.round(h.x), Math.round(h.y)]) }; });
-      const name = `h${hour}-z${zoom}-a${alt}`;
+      const name = `h${hour}-z${zoom}-l${alt}`;
       await page.screenshot({ path: `${out}/${name}.png`, timeout: 180000 });
       console.log(name, JSON.stringify(s));
-      if (zoom <= -1 && s.heroes.some(([x, y]) => x < 15 || x > 165 || y < 110 || y > 282)) { bad++; console.error(`${name}: a hero is out of view`); }
+      if (zoom <= -1 && alt === 0 && s.heroes.some(([x, y]) => x < 15 || x > 165 || y < 110 || y > 282)) { bad++; console.error(`${name}: a hero is out of view`); }
     }
     await ctx.close();
   }));
