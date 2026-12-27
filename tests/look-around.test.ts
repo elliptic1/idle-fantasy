@@ -4,13 +4,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { BACK, clearance, LookAround, lookCam, lookSky, PITCH_DOWN, PITCH_UP, raised, wrapRad, YAW_PX, ZENITH_Y } from '../src/bigworld/lookaround';
+import { Prop } from '../src/bigworld/flora';
 import { skyPoint, type SkyView } from '../src/bigworld/celestial';
 import { globePoint, globeView } from '../src/bigworld/starglobe';
 import { LEVEL, scoutCamera } from '../src/bigworld/scoutcam';
 import { freshWorld } from '../src/bigworld/migrate';
 import { harbourAt, harbourById, settleShip } from '../src/bigworld/ports';
 import { camAt, CLOSE, colAt, CX, PARTY_Y, rowAt, VH, VW, ZOOM_CHASE, type Cam } from '../src/bigworld/view3d';
-import { angle, dot, norm, RADIUS, tangent, turn, walk, type V3 } from '../src/bigworld/sphere';
+import { angle, cross, dot, norm, RADIUS, tangent, turn, walk, type V3 } from '../src/bigworld/sphere';
 
 const DEG = Math.PI / 180, DT = 1 / 60;
 const run = (l: LookAround, secs: number, ok = true, each?: () => void) => { for (let t = 0; t < secs; t += DT) { l.step(DT, ok); each?.(); } };
@@ -233,4 +234,22 @@ test('the real world drops the look on the way into a town', () => {
   assert.ok(W.look.on);
   assert.ok(W.enterInterior({ id: 'town:testford', kind: 'town', name: 'Testford', region: 0, p: w.pos }), 'entered');
   assert.equal(W.look.on, false);
+});
+
+test('a fight in the woods that begins while looking around: its ring of trees stands round the view the fight is seen in', () => {
+  const g = E.newGame(0, 4242), w = new World({ getContext: () => fakeCtx } as never, g, new Proxy({}, { get: () => noop }) as never), W = w as unknown as Record<string, any>;
+  W.cameraUp();
+  const pc = W.chart.toChart(w.pos), draw = () => { const u = W.viewUp, r = norm(cross(u, w.pos)), f = W.chart.dir(u), d = W.chart.dir(r); Object.assign(W.g3, { fx: f.x, fy: f.y, rx: d.x, ry: d.y }); };   // the axes the last drawn frame left
+  W.chart.props.fill(Prop.Tree);
+  W.battle = { foes: [{ side: 0, fwd: 6 }] };
+  draw();
+  const plain = W.makeRing(pc);
+  assert.ok(plain.trees.length > 5, `${plain.trees.length} trees`);
+  W.battle = null;
+  w.lookPress(); w.lookDrag(220, 0);
+  for (let i = 0; i < 30; i++) W.stepLook(1 / 30);
+  assert.ok(W.look.yaw > 2);
+  draw();
+  W.battle = { foes: [{ side: 0, fwd: 6 }] };
+  assert.deepEqual(W.makeRing(pc), plain);
 });

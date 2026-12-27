@@ -3435,10 +3435,12 @@ export class World {
     const size = s ? sizeOf(s) : spriteSize(spec.h * PLACE_PX * ARRIVAL_SCALE), ring = ringOf(size);
     const alt = s ? s.alt0 : Math.max(0, this.chart.altAt(q.p));
     // Which way the party stands from it; the camera looks at the landmark from behind the party.
-    const from = angle(q.p, pos) * RADIUS, side = from > 0.3 ? bearingTo(q.p, pos) : tangent(q.p, [-this.viewUp[0], -this.viewUp[1], -this.viewUp[2]]);
+    // (From the chase view, not one turned by the look-around button: that swings back as the moment begins.)
+    const base = this.camUp ?? this.heading;
+    const from = angle(q.p, pos) * RADIUS, side = from > 0.3 ? bearingTo(q.p, pos) : tangent(q.p, [-base[0], -base[1], -base[2]]);
     let shot: Shot | null = null;
     if (!this.peacefulView && !this.flight) {
-      const toIt = from > 0.3 ? bearingTo(pos, q.p) : this.viewUp, turnTo = this.relToView(pos, toIt);
+      const toIt = from > 0.3 ? bearingTo(pos, q.p) : base, turnTo = wrapRad(this.relToView(pos, toIt) + this.look.yaw);
       // As low as the hills in front allow, and round it only where they leave it (and the party) in view.
       const clearAt = (cam: Cam, a: number) => {
         if (!partyInView(cam, ring, a)) return false;
@@ -9990,13 +9992,15 @@ export class World {
     const heroY = Math.max(...[0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b)).y));
     const seed = hash(this.game.seed ^ 0x415b, chart.tid[idx] & 0xffff, chart.tid[idx] >>> 16);   // tid: the tile's identity hash
     const cam = camAt(this.zoom, STAGE_CLOSER), h0 = this.h0;
+    // Laid out for the chase view the fight is staged in, not one still swinging back from a look around.
+    const up = this.camUp ?? this.heading, f = chart.dir(up), r = chart.dir(norm(cross(up, this.pos)));
     const trees: { v: V3; size: number; look: number }[] = [];
     for (const t of backdropRing(seed, foeY, heroY)) {
       // March out along the tree's screen column until the ground reaches its row.
       let at: { x: number; y: number } | null = null;
       for (let d = cam.dp + 1; d < cam.dp + 44; d += 0.5) {
         const lat = (t.x - CX) / cam.f * d;
-        const x = pc.x + g3.fx * (d - cam.dp) + g3.rx * lat, y = pc.y + g3.fy * (d - cam.dp) + g3.ry * lat;
+        const x = pc.x + f.x * (d - cam.dp) + r.x * lat, y = pc.y + f.y * (d - cam.dp) + r.y * lat;
         if (x < 1 || y < 1 || x >= WIN - 1 || y >= WIN - 1) break;
         if (rowAt(cam, d, g3.altAt(chart, x, y) - h0) <= t.y) { at = { x, y }; break; }
       }

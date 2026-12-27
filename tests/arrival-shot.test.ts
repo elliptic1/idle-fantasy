@@ -91,7 +91,7 @@ test('the camera never jumps: the whole look round it, and a tap at any time', (
 });
 
 /** A party walked up to q from bearing `a`, the camera turned `view` off it, just as the moment begins. */
-function arriveAt(q: Poi, a: number, view: number, peaceful = false, steer = 0) {
+function arriveAt(q: Poi, a: number, view: number, peaceful = false, steer = 0, look = 0) {
   const g = E.newGame(0, SEED), toasts: string[] = [];
   if (peaceful) (g as { peacefulView?: boolean }).peacefulView = true;
   const stub = (document.createElement('canvas') as HTMLCanvasElement).getContext('2d');
@@ -100,6 +100,7 @@ function arriveAt(q: Poi, a: number, view: number, peaceful = false, steer = 0) 
   const p = walk(q.p, turn(q.p, tangent(q.p, [0.3, 0.2, 0.9]), a), R + 1.3).p, to: V3 = [q.p[0] - p[0], q.p[1] - p[1], q.p[2] - p[2]];
   w.jump(p, turn(p, tangent(p, to), view));
   W.battle = null; W.enemy = null; W.treasure = null; W.nextEnemy = W.nextChest = 1e9;
+  if (look) { w.lookPress(); w.lookDrag(look, 0); for (let i = 0; i < 20; i++) W.stepLook(DT); assert.ok(Math.abs(W.look.yaw) > 1, 'looking around'); }
   for (let i = 0; i < 60 && !W.arrival; i++) { W.pauseUntil = W.clock + 0.2; w.update(DT, steer); }
   assert.ok(W.arrival, `the moment starts at ${q.name}`);
   return { w, W, g, p };
@@ -170,4 +171,10 @@ test('cut short by a fight or a trip, the stop ends with it', () => {
   b.w.jump(far, tangent(far, [0.3, 0.2, 0.9]));
   b.w.update(DT, 0);
   assert.ok(!b.W.arrival && b.W.pauseUntil <= b.W.clock, 'carried off');
+});
+
+test('found while looking around (lookaround.ts): the camera and the heroes\' spots are planned from the chase view it swings back to', () => {
+  const q = open[0] as unknown as Poi, plain = arriveAt(q, 0, 0.4).W, looked = arriveAt(q, 0, 0.4, false, 0, 200).W;
+  for (const k of ['turn', 'first', 'second'] as const) assert.ok(Math.abs(looked.arrival.shot[k] - plain.arrival.shot[k]) < 1e-6, `${k}: ${looked.arrival.shot[k]}, not ${plain.arrival.shot[k]}`);
+  assert.deepEqual(looked.arrivalSite.spots, plain.arrivalSite.spots);
 });
