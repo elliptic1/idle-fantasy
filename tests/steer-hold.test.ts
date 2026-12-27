@@ -43,6 +43,7 @@ function setup(seed: number, level = 1, open = false) {
   const w = new World({ width: 0, height: 0, getContext: () => stub } as never, g, new Proxy({}, { get: () => noop }) as never);
   const W = w as unknown as Record<string, any>;
   W.dlog = new DecideLog(6000);
+  W.startArrival = noop;   // no stops to look at landmarks on the way (arrival-shot.test.ts): the walk itself is timed here
   for (const q of W.chart.pois) if (q.kind === 'lair') W.lairBlock.set(q.id, 1e12);
   for (let f = 0; f < 30 * 3; f++) { w.update(DT, 0); W.battle = null; W.enemy = null; W.nextEnemy = 1e9; }
   return { g, w, W };

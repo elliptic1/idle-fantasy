@@ -145,7 +145,7 @@ import { layoutLabels, ScoutCam, scoutCamera, scoutReach, type LabelIn } from '.
 import { groundDepth, paintSheets, type Sheet } from './bigworld/mapfade';
 import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
-import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
+import { Arrival, arrivalEmote, arrivalSeen, ARRIVAL_SCALE, CARD_TOP, CHEER_AT, CHEER_SECS, clearSweep, drawNameLabel, drawTitleCard, FIGHT_SECS, hides, markArrival, mixCam, ORBIT, partyInView, PITCHES, ringOf, shotCam, sizeOf, spotAngles, spotGap, spriteSize, type Shot, type ShotPose } from './bigworld/arrival';
 import { pickRumour, placeById, placesOf, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
 // [t416u] region-exclusive monsters, the bestiary and the secret isle
 import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
@@ -765,6 +765,15 @@ export class World {
   private greeting: string | null = null;
   private npcUnreachable = new Set<string>();
   private arrivalAt: { x: number; y: number } | null = null;
+  /** Steering without a break since before the arrival began. */
+  private arrivalSteered = false;
+  /** The landmark's spot and ground height, the party's own spot as it began, and each hero's spot in front of it (null: it stays put). */
+  private arrivalSite: { p: V3; alt: number; from: V3; spots: (V3 | null)[] } | null = null;
+  /** The ground point the view is centred on this frame: the party, except while an arrival looks round a landmark. */
+  private viewP: V3 | null = null;
+  /** During an arrival: each hero's own facing, and where the landmark and the party stand on screen (drawProps). */
+  private arrivalFace: Facing[] = ['up', 'up', 'up', 'up'];
+  private shotBox: { x0: number; x1: number; y0: number; y1: number; d: number; w: number }[] = [];
   /** Scout camera (t419u): rise from the walking view to hilltop and bird's-eye, then hand over to the map. */
   readonly scout = new ScoutCam();
   /** The airship's altitude the player set, 0 (over the treetops) .. 1 (over the peaks). */
@@ -1527,7 +1536,13 @@ export class World {
     this.walkChart.update(focus);
     this.chart.update(focus);
     if (this.defeat) { this.updateDefeat(dt); return; }
-    if (this.inside) { this.updateInside(dt); return; }
+    if (this.inside) { if (this.arrival) this.endArrival(); this.updateInside(dt); return; }
+    if (!steer) this.arrivalSteered = false;
+    if (this.arrival?.shot) {
+      // A new drag: the player wants to be off. One still held from steering up to the landmark is no such wish.
+      if (steer && !this.arrivalSteered) this.skipArrival();
+      steer = 0;   // the party stands until the view is back on it
+    } else this.arrivalSteered = !!steer;
     this.updateArrival(dt);
     this.updateChat(dt);
     if (!w.vehicles?.m) this.migrateVehicles();
@@ -1569,7 +1584,7 @@ export class World {
       else {
         const there = !!hold.to && angle(hold.to, w.p) * RADIUS < HOLD_ARRIVE;
         if (there) this.endHold(`reached ${hold.name ?? 'the spot'}`);
-        else if (!tickHold(hold, dt, !!this.battle || !!this.opening || this.resting || this.campScene.shown)) this.endHold('the held heading ran out');
+        else if (!tickHold(hold, dt, !!this.battle || !!this.arrival || !!this.opening || this.resting || this.campScene.shown)) this.endHold('the held heading ran out');
       }
     }
     if (steer && !this.flight && !this.aboard) {
@@ -1589,7 +1604,7 @@ export class World {
       }
       this.path = [];
       this.endDetour();
-    } else if (!this.battle && !this.flight) {
+    } else if (!this.battle && !this.flight && !this.arrival?.shot) {   // (looking at a landmark: it stands and keeps its heading)
       this.seekPace = 1; this.seekSharp = false; this.seekTarget = null;
       const s = this.autopilot(this.clock >= this.manualUntil && !this.hold);
       // Close to a chest or foe the turn may be sharper (seek.ts), so the party never circles it.
@@ -1707,8 +1722,8 @@ export class World {
       const l = this.local(t.p), d = Math.hypot(l.side, l.fwd);
       // seek.ts: within reach (or a stride off, roughly ahead), or close by for STUCK seconds.
       if (this.treasureNearOf !== t) { this.treasureNearOf = t; this.treasureNear = 0; }
-      if (d < ARRIVE && !this.battle && !this.opening && !this.resting) this.treasureNear += dt;
-      if ((reached(l.side, l.fwd) || this.treasureNear >= STUCK) && !this.battle && !this.opening) {
+      if (d < ARRIVE && !this.battle && !this.opening && !this.resting && !this.arrival) this.treasureNear += dt;
+      if ((reached(l.side, l.fwd) || this.treasureNear >= STUCK) && !this.battle && !this.opening && !this.arrival) {
         this.treasure = null;
         this.nextChest = Math.max(this.nextChest, this.clock + SITE_BREATHER);   // a breather before the next one
         this.openChest(t.tier, t.p, t.site);
@@ -1735,7 +1750,7 @@ export class World {
     // No campfire aloft or afloat (Todd 2026-12-11): a rest due in the airship or on the canoe / ship
     // waits for land (needsRest still holds there), and one under way when the party boards stops.
     if (this.flight || this.boat) this.resting = false;
-    else if (!this.resting && needsRest(g) && !this.inside) this.resting = true;
+    else if (!this.resting && needsRest(g) && !this.inside && !this.arrival) this.resting = true;
     if (this.resting) { if (campRest(g, dt)) this.resting = false; }   // at the fire nobody casts or drinks
     else for (const e of fieldCare(g, dt, this.careClock)) this.careEvent(e);
     this.jobs.load(g);   // the next fight starts from each hero's own HP
@@ -3394,9 +3409,68 @@ export class World {
   private updateArrival(dt: number) {
     const a = this.arrival;
     if (!a) return;
-    if (this.battle) a.skip();
+    // Carried off (fast travel, a flight, a warp): nothing left to look at here.
+    if (a.shot && (this.travel || this.flight || angle(this.arrivalSite!.from, this.pos) * RADIUS > 3)) { this.endArrival(); return; }
+    if (this.battle || this.vscene) { a.skip(FIGHT_SECS); this.pauseUntil = Math.min(this.pauseUntil, this.clock + a.left); }
+    const t = a.t;
     a.step(dt);
-    if (a.done) this.arrival = null;
+    // Nothing new shows up while they look: the longer stop must not cost a fight.
+    if (!this.enemy) this.nextEnemy = Math.max(this.nextEnemy, this.clock + 2);
+    if (a.shot && !a.leaving && t < CHEER_AT && a.t >= CHEER_AT) this.victoryT = Math.max(this.victoryT, CHEER_SECS);
+    if (a.done) this.endArrival();
+  }
+
+  /** Over, or cut short: the party's stop ends with it. */
+  private endArrival() { this.pauseUntil = Math.min(this.pauseUntil, this.clock); this.arrival = null; this.arrivalSite = null; this.shotBox = []; }
+
+  /** Begin the arrival moment at landmark q: plan the camera's look round it and the heroes' spots before it. */
+  private startArrival(q: ChartPoi, reward: string) {
+    const spec = specOfPoi(this.game.seed, q), s = this.sculpture(q), pos = this.pos;
+    const size = s ? sizeOf(s) : spriteSize(spec.h * PLACE_PX * ARRIVAL_SCALE), ring = ringOf(size);
+    const alt = s ? s.alt0 : Math.max(0, this.chart.altAt(q.p));
+    // Which way the party stands from it; the camera looks at the landmark from behind the party.
+    const from = angle(q.p, pos) * RADIUS, side = from > 0.3 ? bearingTo(q.p, pos) : tangent(q.p, [-this.viewUp[0], -this.viewUp[1], -this.viewUp[2]]);
+    let shot: Shot | null = null;
+    if (!this.peacefulView && !this.flight) {
+      const toIt = from > 0.3 ? bearingTo(pos, q.p) : this.viewUp, turnTo = this.relToView(pos, toIt);
+      // As low as the hills in front allow, and round it only where they leave it (and the party) in view.
+      const clearAt = (cam: Cam, a: number) => {
+        if (!partyInView(cam, ring, a)) return false;
+        const f = turn(q.p, side, a);
+        for (let d = cam.dp * 0.25; d < cam.dp; d += 1.5) if (hides(cam, size, d, this.chart.altAt(walk(q.p, f, cam.dp + ring - d).p) - alt)) return false;
+        return true;
+      };
+      let best = 0;
+      for (const pitch of PITCHES) {
+        const cam = shotCam(size, pitch), [lo, hi] = clearSweep(a => clearAt(cam, a));
+        if (hi - lo <= best + 0.05) continue;
+        best = hi - lo;
+        shot = { size, cam, turn: turnTo, first: turnTo < 0 ? lo : hi, second: turnTo < 0 ? hi : lo, from };
+      }
+      // Hemmed in on this side however high the camera: from the highest, all the way round.
+      shot ??= { size, cam: shotCam(size, PITCHES[PITCHES.length - 1]), turn: turnTo, first: -ORBIT, second: ORBIT, from };
+    }
+    const gap = shot ? spotGap(shot.cam) : 1.8;
+    const clear = (p: V3) => !this.chart.partyBlocked(p) && !this.chart.water(p) && Math.abs(this.chart.altAt(p) - this.chart.altAt(pos)) < 2;
+    const spots = this.boat ? [null, null, null, null] : spotAngles(gap, ring).map(a => {
+      for (const more of [0, 0.8, 1.6]) for (const da of [0, 0.12, -0.12]) {
+        const p = walk(q.p, turn(q.p, side, a + da), ring + more).p;
+        if (clear(p)) return p;
+      }
+      return null;
+    });
+    this.arrival = new Arrival(q.id, spec, reward, shot);
+    this.arrivalSite = { p: q.p, alt, from: pos, spots };
+    this.arrivalFace = [this.partyFace, this.partyFace, this.partyFace, this.partyFace];
+    this.pauseUntil = Math.max(this.pauseUntil, this.clock + this.arrival.left);
+  }
+
+  /** The arrival's view this frame: the ground point it is centred on and the way it looks, from the chase view `up`. */
+  private arrivalView(pose: ShotPose, up: V3): { p: V3; up: V3 } {
+    const at = this.arrivalSite!, a = this.arrival!.shot!;
+    if (a.from <= 0.3) { const f = turn(this.pos, up, pose.yaw); return { p: walk(at.p, f, -pose.dist).p, up: f }; }
+    const p = walk(at.p, turn(at.p, bearingTo(at.p, at.from), pose.round), pose.dist).p;
+    return { p, up: turn(p, tangent(p, up), pose.yaw) };
   }
 
   /**
@@ -3470,7 +3544,8 @@ export class World {
   /** A tap during the arrival moment skips to its end. */
   private skipArrival() {
     const a = this.arrival;
-    if (!a || a.left <= 0.7) return false;   // already easing out: the tap goes to the view
+    if (!a) return false;
+    if (a.leaving) return !!a.shot;   // easing out already: after a shot the view is still turning back, so the tap was meant for it
     a.skip();
     this.pauseUntil = Math.min(this.pauseUntil, this.clock + a.left);
     return true;
@@ -3621,8 +3696,7 @@ export class World {
         const b = burst(find(XP_MINUTES.first));
         if (moment) {
           markArrival(g, q.id);
-          this.arrival = new Arrival(q.id, specOfPoi(g.seed, q), `First discovery · ${xpFloatText(g, b.xp, format)}`);
-          this.pauseUntil = Math.max(this.pauseUntil, this.clock + this.arrival.left);
+          this.startArrival(q, `First discovery · ${xpFloatText(g, b.xp, format)}`);
         }
         // A landmark's chest (if it has one) stands beside it: chestSites.ts, picked up by the chest scan.
         this.signals.sound('region');
@@ -5890,7 +5964,9 @@ export class World {
   get camera(): Cam {
     if (this.peacefulView) return this.scout.camera(camAt(this.zoom));
     const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.inside ? 1 : 1 + (CAMP_CLOSER - 1) * this.campScene.k) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
-    return this.inside ? walk : this.scout.camera(walk);
+    if (this.inside) return walk;
+    const cam = this.scout.camera(walk), shot = this.arrival?.shot;
+    return shot ? mixCam(cam, shot.cam, this.arrival!.pose.w) : cam;
   }
 
   /**
@@ -5900,13 +5976,18 @@ export class World {
    */
   private drawWorld() {
     const g = this.game, ctx = this.ctx, chart = this.chart, g3 = this.g3;
-    const p = this.pos;
-    const up = this.cameraUp();
+    // The view is centred on the party, except while an arrival's camera looks round a landmark: `p` and `up`
+    // are the view's, this.pos and `pc` the party's.
+    let p = this.pos, up = this.cameraUp();
+    const shot = this.inside || this.peacefulView ? null : this.arrival?.shot ?? null, pose = shot ? this.arrival!.pose : null, sw = pose?.w ?? 0;
+    if (pose) ({ p, up } = this.arrivalView(pose, up));
+    this.viewP = p;
     const right = norm(cross(up, p));
     const dt = clamp(this.clock - this.drawClock, 0, 0.1);
     this.drawClock = this.clock;
-    // The low chase camera (zoom < 0) is for walking: fights, arrivals and interiors ease back to the close view.
-    const zoomTo = this.flight?.zoom ?? (!this.peacefulView && (this.battle || this.arrival || this.inside) ? Math.max(0, this.zoomGoal) : this.zoomGoal);
+    // The low chase camera (zoom < 0) is for walking: fights, short arrivals and interiors ease back to the close view
+    // (an arrival's shot brings its own camera and eases back to the player's).
+    const zoomTo = this.flight?.zoom ?? (!this.peacefulView && (this.battle || (this.arrival && !shot) || this.inside) ? Math.max(0, this.zoomGoal) : this.zoomGoal);
     this.zoom += (zoomTo - this.zoom) * Math.min(1, dt * 6);
     // A fight on the map (design §3.3): no cut; the camera eases in while the party and foes take
     // their battle spots, then eases back out as the party walks on.
@@ -5935,12 +6016,13 @@ export class World {
     setVictory(this.victoryT > 0);
     const cam = this.camera;
     this.mini = this.peacefulView ? { k: cam.heroScale / HERO_SCALE, y: rowAt(cam, cam.dp, 0) } : null;
-    const pc = chart.toChart(p);
+    const pc = chart.toChart(this.pos), vpc = chart.toChart(p);
     // A fight in or beside a forest stands in a clearing ringed by trees (backdrop.ts, t415u): laid
     // out once per fight, faded in and out with the staging camera.
     if (staged && !this.ring && pc) this.ring = this.makeRing(pc);
     else if (!staged && this.stageT === 0) this.ring = null;
-    const ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
+    let ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
+    if (sw > 0) ht += (this.arrivalSite!.alt - ht) * sw;   // the shot stands on the landmark's own ground
     this.h0 = this.h0 < 0 ? ht : this.h0 + (ht - this.h0) * Math.min(1, dt * 5);
     const h0 = this.h0;
     const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
@@ -5967,7 +6049,7 @@ export class World {
     const hideStructures = staged || this.stageT > 0;
     // Town and castle walls between the camera and the party turn see-through over the heroes (as trees do).
     const hsG = Math.max(0.6, cam.heroScale), pyG = this.scout.up ? rowAt(cam, cam.dp, 0) : PARTY_Y;
-    const ghost = hideStructures || this.scout.up ? null : { x: VIEW_X, y: pyG - 14 * hsG, rx: 34 * hsG, ry: 30 * hsG, d: cam.dp + 0.6 };
+    const ghost = hideStructures || this.scout.up || sw > 0.97 ? null : { x: VIEW_X, y: pyG - 14 * hsG, rx: 34 * hsG * (1 - sw), ry: 30 * hsG * (1 - sw), d: cam.dp + 0.6 };
     g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, snowing: this.weather.precip === 'snow' ? this.weather.wet : 0, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, hideStructures, farStructs: hideStructures ? undefined : this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
     this.perf.ground += (performance.now() - t0 - this.perf.ground) * 0.1;
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
@@ -6025,13 +6107,20 @@ export class World {
       } });
     };
 
+    this.shotBox = [];
+    if (shot && sw > 0) {
+      // Trees and rocks between the camera and the landmark, or the heroes where they stood last frame (drawProps thins them out).
+      const c = chart.toChart(this.arrivalSite!.p), m = c ? proj(c.x, c.y) : null;
+      if (m) { const r = Math.max(shot.size.R, 5) * pxAt(cam, m.d); this.shotBox.push({ x0: m.x - r, x1: m.x + r, y0: m.y - shot.size.top * pxAt(cam, m.d), y1: PARTY_Y, d: m.d - shot.size.R, w: sw }); }
+      for (const h of this.heroAt) if (h) this.shotBox.push({ x0: h.x - 9, x1: h.x + 9, y0: h.y - 30 * cam.heroScale, y1: h.y, d: h.d, w: sw });
+    }
     this.drawProps(objs, cam, h0);
     // [lively] Wildflowers and tilled fields on the ground; crops, fences, barns into the sorted sprites.
     if (!this.scout.up) {
       const lv = this.livelyView ??= { ctx, g3, cam, chart, h0, W, H, pxRef: PX_REF, propK: PROP_K, clock: 0 };
       lv.cam = cam; lv.chart = chart; lv.h0 = h0; lv.clock = this.clock;
-      this.lively.begin(lv); this.lively.drawGround(lv, pc);
-      if (!hideStructures) this.lively.queue(lv, objs, pc);
+      this.lively.begin(lv); this.lively.drawGround(lv, vpc);
+      if (!hideStructures) this.lively.queue(lv, objs, vpc);
     }
     if (this.ring?.trees.length && this.stageK > 0.01) this.drawRing(objs, cam, h0);
     if (hideStructures) this.marks = [];
@@ -6040,7 +6129,6 @@ export class World {
     const arr = this.arrival, labels: { name: string; x: number; y: number; a: number }[] = [];
     this.scoutCands = [];
     this.arrivalAt = null;
-    let arrC: { x: number; y: number } | null = null;
     if (!hideStructures) for (const poi of chart.pois) {
       const s = proj(poi.cx, poi.cy);
       if (!s || s.d > cam.dp + 50) continue;
@@ -6053,9 +6141,8 @@ export class World {
       const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (poi.kind === 'castle' ? CASTLE_NEAR_K : 1) * (here && !lm3 ? arr!.scale : 1);
       const lmH = lm3 ? lm3.top / PLACE_PX : spec?.h ?? 32;
       if (here) {
-        const back = lm3 ? lm3.R + 1.6 : 0;
-        arrC = { x: poi.cx - g3.fx * back, y: poi.cy - g3.fy * back };
-        this.arrivalAt = { x: s.x, y: s.y - (lmH + 8) * pk - 4 };
+        // The shot keeps the landmark clear of the card's own band under the HUD; the short stop has it over its top.
+        this.arrivalAt = shot ? { x: CX, y: CARD_TOP } : { x: s.x, y: s.y - (lmH + 8) * pk - 4 };
       }
       // Up high (t419u): towns and landmarks get floating labels.
       if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: shownName(this.game, poi), x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2, lm: poi });
@@ -6272,11 +6359,11 @@ export class World {
         // The loose camera (loosecam.ts): the party's body may face across or toward the screen. The
         // formation is laid out along the body's facing (rotated by beta from the camera's forward), and
         // the heroes show the matching back / side / front sprites (spriteFacing).
-        const beta = this.bodyRel, cb = Math.cos(beta), sb = Math.sin(beta);
+        const beta = this.bodyRel - (pose?.yaw ?? 0), cb = Math.cos(beta), sb = Math.sin(beta);
         const bfx = g3.fx * cb + g3.rx * sb, bfy = g3.fy * cb + g3.ry * sb, brx = g3.rx * cb - g3.fx * sb, bry = g3.ry * cb - g3.fy * sb;
         if (!b && !this.campScene.shown) this.partyFace = spriteFacing(beta, this.partyFace);
         const face = this.partyFace;
-        const turnA = clamp(this.bodyUp ? this.relToBody(p, this.heading) : Math.atan2(dot(this.heading, right), dot(this.heading, up)), -0.8, 0.8);
+        const turnA = clamp(this.bodyUp ? this.relToBody(this.pos, this.heading) : Math.atan2(dot(this.heading, right), dot(this.heading, up)), -0.8, 0.8);
         this.updateRoom(dt, pc, Math.abs(turnA));
         // The line pivots a little toward the heading (the body catches up and it straightens again).
         const spots = formation(this.clock, this.room, turnA * 0.35, this.spots);
@@ -6316,18 +6403,30 @@ export class World {
             this.sidestep.off[i].x = feetAt[i].x - this.stepBase[i].x; this.sidestep.off[i].y = feetAt[i].y - this.stepBase[i].y;
           });
         } else this.haulRig.release();
+        // Arrival (t400u): the heroes walk to their spots before the landmark, fixed in the world, and turn to it.
+        const site = arr ? this.arrivalSite : null, gather = site ? arr!.gather : 0, mid = site ? chart.toChart(site.p) : null;
+        const strolling = gather > 0.01 && gather < 0.99;
+        if (strolling) this.walkT += dt;
+        /** Which way a chart step points, from the view's own forward (rad, + = right). */
+        const relOf = (dx: number, dy: number) => Math.atan2((g3.fx * dy - g3.fy * dx) / g3.det, (dx * g3.ry - dy * g3.rx) / g3.det);
+        const partyBeta = beta, partyWay = face;
         for (let i = 3; i >= 0; i--) {
-          let s = proj(feetAt[i].x, feetAt[i].y);
+          let s = proj(feetAt[i].x, feetAt[i].y), beta = partyBeta, face = partyWay, strolls = false;
           const s0 = s ? { x: s.x, y: s.y } : null;
-          // Arrival (t400u): the party gathers round the landmark as it would round a foe.
-          if (s && arr && arrC && arr.k > 0) {
-            const o = ARRIVAL_SPOTS[i], t = proj(arrC.x + g3.fx * o.fwd + g3.rx * o.side, arrC.y + g3.fy * o.fwd + g3.ry * o.side);
-            if (t) s = { d: s.d + (t.d - s.d) * arr.k, x: s.x + (t.x - s.x) * arr.k, y: s.y + (t.y - s.y) * arr.k, k: s.k };
+          const goal = s && gather > 0 && site!.spots[i] ? chart.toChart(site!.spots[i]!) : null;
+          if (s && goal) {
+            const dx = goal.x - feetAt[i].x, dy = goal.y - feetAt[i].y, x = feetAt[i].x + dx * gather, y = feetAt[i].y + dy * gather;
+            s = proj(x, y) ?? s;
+            strolls = strolling && Math.hypot(dx, dy) > 0.4;
+            const back = arr!.leaving ? -1 : 1;
+            if (strolls) beta = relOf(dx * back, dy * back);
+            else if (mid && gather > 0.5) beta = relOf(mid.x - x, mid.y - y);
+            face = this.arrivalFace[i] = spriteFacing(beta, this.arrivalFace[i]);
           }
           if (!s) continue;
           const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
           const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
-          const still = d || this.resting || !this.moving;
+          const still = d || this.resting || !(this.moving || strolls);
           // Idle: the hi-res idle frames breathe on their own; walking: the walk cycle; a win: the victory pose.
           setIdle(i, !!still && !fall);
           this.heroAt[i] = { x: s.x, y: s.y, d: s.d };
@@ -6377,7 +6476,7 @@ export class World {
           this.drawSledBehind(at, haul, sled.riders, anchor);
         }
       }
-      if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx), 0, false, c => camp(c));
+      if (this.resting && !this.campScene.shown) at(projQ(walk(this.pos, right, 1.6).p), cam.heroScale, () => camp(ctx), 0, false, c => camp(c));
     }
     // Town and castle walls between the camera and the party, faint round them (the see-through ellipse,
     // ground3d.ts nearStructs): drawn just behind the heroes, so they stay in full view.
@@ -6417,7 +6516,7 @@ export class World {
 
     // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after),
     // and while a steer holds (steerhold.ts), fading as the hold runs out.
-    const held = this.hold && !this.battle ? holdView(this.hold, p, this.planet.spawn).frac : 0;
+    const held = this.hold && !this.battle ? holdView(this.hold, this.pos, this.planet.spawn).frac : 0;
     if ((this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 || held > 0) && !b && pc) {
       const fi = norm(cross(this.pole, p));
       const a = Math.atan2(dot(fi, right), dot(fi, up));
@@ -6456,6 +6555,8 @@ export class World {
     this.lastLit = litPoints.slice();
     setPartyLights(0, false);   // [lights] menus, portraits and other screens: no lanterns
     if (!this.peacefulView && arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
+    const em = arr && !b && sf <= 0 && !this.peacefulView ? arrivalEmote(arr) : null, who = em ? this.heroAt[em.hero] : null;
+    if (em && who && !vitalsOf(g).ko[em.hero]) drawEmote(ctx, who.x, who.y - 34 * cam.heroScale - 4, em.text);
     this.drawMapGround(cam, up, h0);
     this.drawHp();
     this.drawTalk();
@@ -6475,7 +6576,7 @@ export class World {
     proj: (cx: number, cy: number, lift?: number) => { d: number; x: number; y: number; k: number } | null, cam: Cam, dt: number, up: V3, sf: number) {
     this.wildGlows = 0;
     if (sf > 0.98 || this.travel || !this.game.world) return;
-    const ctx = this.ctx, chart = this.chart, p = this.pos, wild = this.wild, v = this.wildView;
+    const ctx = this.ctx, chart = this.chart, p = this.viewP ?? this.pos, wild = this.wild, v = this.wildView;
     const face = faceOf(p), here = faceCoords(p, face), ahead = faceCoords(walk(p, up, 1).p, face);
     const fl = Math.hypot(ahead.a - here.a, ahead.b - here.b) || 1;
     v.face = face; v.x = here.a; v.y = here.b; v.fx = (ahead.a - here.a) / fl; v.fy = (ahead.b - here.b) / fl;
@@ -6884,7 +6985,7 @@ export class World {
       }
       ctx.globalAlpha = 1;
     }
-    this.drawScoutBeacon(cam, Math.min(1, sc.level * 1.5));
+    this.drawScoutBeacon(cam, Math.min(1, sc.level * 1.5) * (1 - (this.arrival?.shot ? this.arrival.pose.w : 0)));
     // The look-around (lookout.ts): one hero at a time reacts to the view.
     const em = this.lookout ? lookoutEmote(this.lookout.t) : null;
     if (em) drawEmote(ctx, CX + (em.hero - 1.5) * 9 * cam.heroScale, PARTY_Y - 30 * cam.heroScale - 4, em.text);
@@ -6892,12 +6993,12 @@ export class World {
 
   /** The dotted way to the destination. Without `proj` the ground is taken as flat (the map's terrain laid on it). */
   private drawScoutWay(cam: Cam, proj: ((cx: number, cy: number, lift?: number) => { d: number; x: number; y: number } | null) | null, up: V3, h0: number, ov: number) {
-    const ctx = this.ctx, p = this.pos;
+    const ctx = this.ctx, p = this.pos, view = this.viewP ?? p;
     /** Screen spot of any point on the planet: the chart near, the heightfield far. */
     const spotOf = (q: V3) => {
       const c = this.chart.toChart(q);
       if (proj && c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) return proj(c.x, c.y);
-      const { bearing, d } = bearingOf(p, up, q);
+      const { bearing, d } = bearingOf(view, up, q);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
       if (cd < 2) return null;
       const gh = proj ? this.hf.sample(q)?.h ?? h0 : h0;
@@ -6969,7 +7070,7 @@ export class World {
       this.mapGround = { el, ctx: c, img, px: new Uint32Array(img.data.buffer) };
     }
     const m = this.mapGround;
-    paintSheets(m.px, w, h, cam, this.pos, up, sheets);
+    paintSheets(m.px, w, h, cam, this.viewP ?? this.pos, up, sheets);
     m.ctx.putImageData(m.img, 0, 0);
     ctx.globalAlpha = a;
     ctx.drawImage(m.el, 0, 0, W, H);
@@ -7121,7 +7222,7 @@ export class World {
     this.camClock = this.clock;
     const fi = tangent(p, cross(this.pole, p)), fw = this.heading;
     // ...and the camera holds its view for the whole scene (zoom in, rest, zoom out), like a fight.
-    if (!this.battle && !this.defeat && !(!this.inside && this.campScene.shown) && fi.every(Number.isFinite)) {
+    if (!this.battle && !this.defeat && !this.arrival?.shot && !(!this.inside && this.campScene.shown) && fi.every(Number.isFinite)) {
       if (fw.every(Number.isFinite)) {
         const rb = norm(cross(b, p));
         b = rot(b, rb, camStep(Math.atan2(dot(fw, rb), dot(fw, b)), dt));
@@ -8870,7 +8971,7 @@ export class World {
   tap(x: number, y: number, cssPerUnit = 2): boolean {
     if (this.vscene) return this.tapVehicleScene();
     const s = this.inside;
-    if (!s && this.skipArrival()) return true;
+    if (!s && this.skipArrival()) { this.ripples.push({ x, y: y + Math.round(this.lift), t: 0, color: RING.place }); return true; }
     if (!s && this.campScene.skip()) return true;   // GB-137: tap to get up from the fire (the rest goes on)
     if (!s && this.skipChat()) return true;
     if (!s) return this.tapView(x, y + Math.round(this.lift), cssPerUnit);   // the frame is drawn lifted
@@ -9965,7 +10066,7 @@ export class World {
     // Loose stones and tufts are specks from up high: they fade out as the camera climbs (horizon.ts calmAt).
     const small = Math.min(1, 2 - 2 * calmAt(cam.f / cam.dp));   // whole up to the hilltop, gone at bird's-eye
     const dMin = 1.2, dMax = cam.dp + PROP_END * reach + 1;
-    const pc = chart.toChart(this.pos) ?? { x: WIN / 2, y: WIN / 2 };
+    const pc = chart.toChart(this.viewP ?? this.pos) ?? { x: WIN / 2, y: WIN / 2 };
     // Where the party stands on screen (the chase view's PARTY_Y; up high, on the ground at its depth).
     const partyY = this.scout.up ? rowAt(cam, cam.dp, 0) : PARTY_Y;
     // Camera-space axes (inlined toCam: no object per chart cell each frame).
@@ -9974,6 +10075,7 @@ export class World {
     const R = Math.ceil(PROP_END * reach + 2);
     const x0 = Math.max(1, Math.floor(Math.min(pc.x, gx)) - R), x1 = Math.min(WIN - 2, Math.ceil(Math.max(pc.x, gx)) + R);
     const y0 = Math.max(1, Math.floor(Math.min(pc.y, gy)) - R), y1 = Math.min(WIN - 2, Math.ceil(Math.max(pc.y, gy)) + R);
+    const sbs = this.shotBox;   // an arrival's landmark: what stands before it thins out
     let n = 0;
     for (let cy = y0; cy <= y1; cy++) {
       for (let cx = x0; cx <= x1; cx++) {
@@ -10036,7 +10138,9 @@ export class World {
         // Props standing in the arena (between and around the fighters, by their feet on the stage)
         // shrink and fade out as the fight locks in (arena.ts, t401u).
         const ar = this.arena && this.arenaT > 0 && this.clears(x, y) ? arenaLook(this.arenaT) : null;
-        const la = this.laneFade(bx0, by0, bx1, y + 2 * k) * (ar ? ar.alpha : 1) * fade;
+        let la = this.laneFade(bx0, by0, bx1, y + 2 * k) * (ar ? ar.alpha : 1) * fade;
+        // Before an arrival's landmark or heroes: thinner the more it covers them, so none pops as the camera goes round.
+        for (const q of sbs) la *= 1 - 0.85 * q.w * clamp(Math.min(bx1 - q.x0, q.x1 - bx0, y - q.y0, q.y1 - by0) / 10, 0, 1) * clamp((q.d - c.d) / 1.5, 0, 1);
         if (la <= 0.01) continue;
         const ks = k * (ar ? ar.scale : 1);
         n++;

@@ -1,9 +1,9 @@
 // t396u / t400u: procedural landmarks (deterministic looks that fit biome and name) and the
-// first-visit arrival moment (persisted, ~5 s of game time, also in the offline sim).
+// first-visit arrival moment (persisted, ARRIVAL_SECS of game time, also in the offline sim).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ARCHETYPES, BY_FAMILY, FAMILY_BY_PAL, landmarkSpec, nameTags, pickArchetype, regionLandmarks, specOfPoi } from '../src/bigworld/landmarks';
-import { Arrival, ARRIVAL_SECS, ARRIVAL_ZOOM, arrivalSeen, markArrival } from '../src/bigworld/arrival';
+import { Arrival, ARRIVAL_ZOOM, arrivalSeen, markArrival, PLAIN_SECS } from '../src/bigworld/arrival';
 import { CHUNK, generateChunk, planet } from '../src/bigworld/gen';
 import { tileOf } from '../src/bigworld/sphere';
 import { newGame, readSave } from '../src/economy';
@@ -80,14 +80,14 @@ test('real chunk landmarks get specs; region API lists named landmarks with ids 
   assert.ok(listed > 0);
 });
 
-test('arrival moment: ~1.3x ease-in, ~5 s, tap skips, card readable in between', () => {
+test('the short stop (no camera shot): ~1.3x ease-in, 5 s, tap skips, card readable in between', () => {
   const a = new Arrival('x', landmarkSpec(1, 'x', 'The Sky Arch', 0));
   assert.equal(a.k, 0);
   for (let t = 0; t < 2.5; t += 0.1) a.step(0.1);
   assert.ok(Math.abs(a.zoom - ARRIVAL_ZOOM) < 1e-6 && a.card === 1 && a.scale > 1.25);
   for (let t = 0; t < 3; t += 0.1) a.step(0.1);
   assert.ok(a.done && a.k === 0);
-  assert.equal(ARRIVAL_SECS, 5);
+  assert.equal(PLAIN_SECS, 5);
   const b = new Arrival('y', a.spec);
   b.step(1); b.skip();
   assert.ok(b.left <= 0.71 && !b.done);
