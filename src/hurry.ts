@@ -3,6 +3,7 @@ import { mountainLanding, rescueParty } from './bigworld/migrate';
 // spending its savings and the skip together still has room to grow at the next stop.
 import { danger, planet } from './bigworld/gen';
 import { angle, bearingTo, RADIUS, walk } from './bigworld/sphere';
+import { EXPLORE_GO } from './bigworld/exploremode';
 import { offlineWalk } from './bigworld/offline';
 import { airshipEta, etaSeconds, roadPace } from './bigworld/travel';
 import { travelRewards, awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
@@ -64,14 +65,15 @@ export function hurryConfirmText(q: HurryQuote, fmt: (n: number) => string, dh: 
   return {
     title: `${q.label}: ${q.gems} Purple Gems`,
     detail: q.kind === 'arrive'
-      ? `The party arrives at ${q.dest} now, ${dh(q.eta)} early.`
+      ? q.destId === EXPLORE_GO ? `The party arrives at ${q.dest} now, ${dh(q.eta)} early.`
+        : `The party arrives just outside ${q.dest} now, ${dh(q.eta)} early, and walks in.`
       : `The party walks on ${dh(q.secs)} toward ${q.dest} (${dh(Math.max(0, q.eta - q.secs))} left after).`,
     gain: !q.xp && !q.gold ? 'Travel only. No bonus XP or gold for this area.' : `On the way: +${fmt(q.xp)} XP and +${fmt(q.gold)} gold (${q.chests} chest${q.chests === 1 ? '' : 's'}).`,
   };
 }
 
 export type HurryResult =
-  | { ok: true; arrived: boolean; walked: number; found: string[]; xp: number; gold: number; gems: number }
+  | { ok: true; arrived: boolean; /** Arrived, but waiting ~30 s of walking outside: live play walks in. */ outside: boolean; walked: number; found: string[]; xp: number; gold: number; gems: number }
   | { ok: false; reason: string; short?: number };
 
 /**
@@ -89,9 +91,11 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   // "Arrive now" stops at the place even on a chained story walk (the next stop is set after).
   const then = q.kind === 'arrive' ? cw.dest!.then : undefined;
   if (then) delete cw.dest!.then;
-  // Arrive now parks there (an area to explore: the roaming starts live, as on foot).
-  const r = offlineWalk(c, q.kind === 'arrive' ? q.secs * ARRIVE_SLACK + 600 : q.secs, now, Infinity, { park: q.kind === 'arrive' });
-  const arrived = r.arrived === q.dest || !!r.passed?.includes(q.dest);
+  // The party stops ~30 s of walking outside the place, so you see it as you walk up (Todd 2026-12-27);
+  // an area to explore has nothing to walk up to: it parks there and the roaming starts live, as on foot.
+  const r = offlineWalk(c, q.kind === 'arrive' ? q.secs * ARRIVE_SLACK + 600 : q.secs, now, Infinity, { park: q.kind === 'arrive', approach: true });
+  const outside = r.approachAfter !== undefined && cw.dest?.id === q.destId;
+  const arrived = outside || r.arrived === q.dest || !!r.passed?.includes(q.dest);
   if (q.kind === 'arrive' && !arrived) return { ok: false, reason: r.halted ? `Not now: ${r.halted}.` : `The party cannot reach ${q.dest} yet.` };
   // A skip that runs into a wall (danger ahead) or gets nowhere is refused: no paying to stand still.
   if (!arrived && (r.halted || r.stuck || r.walked < 1)) return { ok: false, reason: r.halted ? `Not now: ${r.halted}. Grow stronger first.` : 'The party cannot get any further right now.' };
@@ -106,7 +110,8 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
       cw.pole = undefined;
     }
   }
-  if (then?.length && arrived) {
+  if (then?.length && outside) cw.dest!.then = then;   // the live arrival sets the next stop
+  else if (then?.length && arrived) {
     const [next, ...rest] = then;
     cw.dest = { ...next, ...(d.story ? { story: true } : {}), ...(rest.length ? { then: rest } : {}) };
   }
@@ -120,7 +125,7 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   g.level = c.level;
   earnXp(g, q.xp, 'hurry_route');
   earnGold(g, q.gold, 'hurry_route');
-  return { ok: true, arrived, walked: r.walked, found: r.found, xp: q.xp, gold: q.gold, gems: q.gems };
+  return { ok: true, arrived, outside, walked: r.walked, found: r.found, xp: q.xp, gold: q.gold, gems: q.gems };
 }
 
 // ---- "+ Get more gems" (Todd, 2026-12-10): the Hurry popup links straight to the gem packs ----------

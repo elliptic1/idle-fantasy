@@ -123,7 +123,7 @@ import { backed, fightCircle, stageFrom, stageTo, type FightView } from './bigwo
 import { bestYaw, fightCam, onStage, placeFoes, type FoeSlot, type Probe } from './bigworld/fight-ground';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { lull, LULL_ARRIVE, WILD_GREAT, WILD_LOOT, wildMore, wildPain, WILD_XP } from './bigworld/fight-pace';
-import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
+import { addTrail, approachTiles, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsBeside, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, unlockCamp, type Camp } from './bigworld/camps';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
@@ -1305,8 +1305,8 @@ export class World {
     return gemTravelBlocker({ battle: !!this.battle, defeat: !!this.defeat, travel: !!this.travel, inside: this.inside?.plan.name ?? null, vscene: !!this.vscene });
   }
   /** Gem travel's plan from here to `to` (landing, what it skips, the price), or why it cannot go. */
-  planGemTravel(to: V3, name: string) {
-    return planGemTravel(this.game.seed, this.pos, to, name, { vehicles: this.game.world!.vehicles });
+  planGemTravel(to: V3, name: string, id = '') {
+    return planGemTravel(this.game.seed, this.pos, to, name, { vehicles: this.game.world!.vehicles, arrive: approachTiles(this.game.seed, id) });
   }
   /**
    * Gem travel (Todd, 2026-12-11): the same walk-out and fade as a warp, then the party lands at

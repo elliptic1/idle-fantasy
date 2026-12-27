@@ -92,7 +92,7 @@ const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('v
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
-import { GEM_TRAVEL, gemTravelHint, gemTravelLabel, payGemTravel, type GemTravelPlan } from './gemtravel';
+import { gemTravelHint, gemTravelLabel, payGemTravel, type GemTravelPlan } from './gemtravel';
 import { tilesAway } from './ui/mapTap';
 import { campById, campsOf, fallbackCamp, isCampId, isFieldCampId } from './bigworld/camps';
 import { fieldCampsNear } from './bigworld/field-camps';
@@ -256,8 +256,8 @@ function warpTo(id: string) {
  * gem shop like a warp does; null when the place is right ahead.
  */
 function gemTravelButton(id: string, name: string, p: V3) {
-  const plan = world.planGemTravel(p, name);
-  if (!plan.ok && angle(world.pos, p) * RADIUS < GEM_TRAVEL.minTiles) return null;
+  const plan = world.planGemTravel(p, name, id);
+  if (!plan.ok && plan.near) return null;
   const b = button(plan.ok ? gemTravelLabel(plan.gems) : '', 'buy travel-btn gem-travel-btn', () => {
     if (!plan.ok) { showNotice({ title: 'Can\u2019t travel there by gems', detail: plan.reason, tone: 'boss' }); return; }
     gemTravelTo(id, name, p, plan);
@@ -2560,7 +2560,7 @@ function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
       destEta.at = 0;   // the travel bar shows the new ETA at once
       world.resync();
       save(); refreshHud();
-      showNotice({ title: r.arrived ? `Arrived at ${pick.dest}!` : `Hurried ${etaDH(pick.secs)}`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold · ${r.gems} Purple Gems spent${r.found.length ? ` · found ${r.found.slice(0, 3).join(', ')}` : ''}`, tone: 'loot' });
+      showNotice({ title: r.outside ? `${pick.dest} is just ahead!` : r.arrived ? `Arrived at ${pick.dest}!` : `Hurried ${etaDH(pick.secs)}`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold · ${r.gems} Purple Gems spent${r.found.length ? ` · found ${r.found.slice(0, 3).join(', ')}` : ''}`, tone: 'loot' });
       closeSheet();
     });
     go.append(document.createTextNode(`${pick.label} · `), gemPrice(pick.gems));

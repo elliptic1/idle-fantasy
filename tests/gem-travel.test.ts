@@ -5,13 +5,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as E from '../src/economy';
 import * as V from '../src/vitals';
+import { crossesOcean } from '../src/bigworld/water';
+import { APPROACH_TILES, approachTiles } from '../src/bigworld/offline';
 import { GEM_TRAVEL, gemTravelBlocker, gemTravelGems, gemTravelShort, payGemTravel, planGemTravel } from '../src/gemtravel';
 import { gemCount, HURRY, hurryGems, WARP_TIERS } from '../src/gems';
 import { STORY_WALK, WALK_IN, walkOnlyZones } from '../src/bigworld/airship';
 import { placesOf, STARFORGE_ID } from '../src/bigworld/places';
 import { MOAT_OUT } from '../src/bigworld/ember-isle';
 import { planet } from '../src/bigworld/gen';
-import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
+import { angle, RADIUS, tangent, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { ICONS } from '../src/ui/icons';
 
 const H = 3600, D = 86400;
@@ -77,12 +79,12 @@ test('payment: exactly the price, refused (nothing taken) when short, never belo
 });
 
 // ---- the plan: landings and restrictions ------------------------------------------------------
-test('plan: an open destination lands GEM_TRAVEL.arrive tiles short of it and is priced by the skipped walk', () => {
+test('plan: an open destination lands about 30 s of walking short of it and is priced by the skipped walk', () => {
   const seed = 7, to = planet(seed).spawn, from = away(to, 5000);
   const r = planGemTravel(seed, from, to, 'Home', open);
   assert.ok(r.ok);
-  assert.ok(Math.abs(r.walkIn - GEM_TRAVEL.arrive) < 0.5, `walk in ${r.walkIn}`);
-  assert.ok(Math.abs(r.skipped - (5000 - GEM_TRAVEL.arrive)) < 1);
+  assert.ok(Math.abs(r.walkIn - APPROACH_TILES) < 0.5, `walk in ${r.walkIn}`);
+  assert.ok(Math.abs(r.skipped - (5000 - APPROACH_TILES)) < 1);
   assert.equal(r.gems, gemTravelGems(r.secs));
   assert.equal(r.note, undefined);
 });
@@ -141,6 +143,19 @@ test('plan: a storm (no-fly zone) over the place lands at its edge; rough ground
   assert.equal(none.ok, false);
 });
 
+test('plan: a port approached from any side, the sea too, is always reachable, from outside its walls with no sea between', () => {
+  const seed = 7, vehicles = { ship: 1, airship: 1 };
+  let outside = 0, n = 0;
+  for (const q of placesOf(seed).filter(q => q.kind === 'port').slice(0, 28)) for (let k = 0; k < 4; k++) {
+    const from = walk(q.p, turn(q.p, tangent(q.p, [0, 0, 1]), k * Math.PI / 2), 20000).p;
+    const r = planGemTravel(seed, from, q.p, q.name, { vehicles, arrive: approachTiles(seed, q.id), zones: [], storm: () => null });
+    assert.ok(r.ok, `${q.name} side ${k}: ${!r.ok ? r.reason : ''}`);
+    n++;
+    if (r.walkIn >= approachTiles(seed, q.id) - 1 && r.walkIn <= approachTiles(seed, q.id) + 50 && !crossesOcean(seed, r.land, q.p, 4)) outside++;
+  }
+  assert.ok(outside >= n * 0.95, `${outside} of ${n} land outside with a dry way in`);
+});
+
 test('blocker: no gem travel mid-battle, in a wipe, inside, or during another trip', () => {
   const idle = { battle: false, defeat: false, travel: false, inside: null };
   assert.equal(gemTravelBlocker(idle), null);
@@ -193,12 +208,12 @@ async function world(seed = 7) {
 }
 const run = (w: { update(dt: number, s: number): void }, secs: number) => { for (let f = 0; f < secs * 10; f++) w.update(0.1, 0); };
 /** A firm landable place a few thousand tiles from home, no sea on the way. */
-function target(w: { planGemTravel(p: V3, n: string): ReturnType<typeof planGemTravel> }, seed = 7) {
+function target(w: { planGemTravel(p: V3, n: string, id?: string): ReturnType<typeof planGemTravel> }, seed = 7) {
   const home = planet(seed).spawn;
   for (const q of placesOf(seed)) {
     const d = tiles(home, q.p);
     if (d < 1500 || d > 20000) continue;
-    const plan = w.planGemTravel(q.p, q.name);
+    const plan = w.planGemTravel(q.p, q.name, q.id);
     if (plan.ok) return { q, plan };
   }
   throw new Error('no target');
@@ -225,6 +240,7 @@ test('World: the party lands at the plan, walks on toward the place, the KO\'d s
   g.world!.explore = { n: 1 } as never;   // exploring ends too
   const { q, plan } = target(w);
   assert.ok(plan.ok);
+  assert.ok(plan.walkIn >= approachTiles(7, q.id) - 0.5, 'lands outside the walls, a walk away');
   assert.equal(w.gemTravel({ id: q.id, name: q.name, p: q.p }, plan), true);
   assert.ok(w.gemTravelBlocker(), 'one trip at a time');
   assert.equal(g.world!.dest?.id, q.id, 'the place is the Walk there goal (the party walks in)');

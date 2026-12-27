@@ -7,11 +7,12 @@ import * as E from '../src/economy';
 import * as G from '../src/gems';
 import { goldOffer, goldOfferText, makeQuote, packContext } from '../src/iap/packs';
 import { simulate } from '../tools/progress';
+import { approachTiles } from '../src/bigworld/offline';
 import { applyHurry, hurryConfirmText, hurryEta, hurryQuotes, hurryRewards, HURRY_CHESTS } from '../src/hurry';
 import { freshWorld, renameJournal } from '../src/bigworld/migrate';
 import { placesOf } from '../src/bigworld/places';
 import { etaSeconds } from '../src/bigworld/travel';
-import { angle, RADIUS, tileOf, type V3 } from '../src/bigworld/sphere';
+import { angle, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 import { CHUNK, generateChunk, landmarkName, planet, renameLandmarks } from '../src/bigworld/gen';
 import { dedupePlaces, etaDH } from '../src/bigworld/atlas';
 
@@ -172,7 +173,7 @@ test('Hurry quote: frozen offers with the exact XP and gold, and the confirm cop
   assert.equal(hurryRewards(fresh, 86400).xp, Math.floor(E.awayCap(fresh) * E.rates(fresh).xp));
   const c = hurryConfirmText(qs[1], E.format, etaDH);
   assert.equal(c.title, `Arrive now: ${qs[1].gems} Purple Gems`);
-  assert.match(c.detail, new RegExp(`arrives at ${t.name}`));
+  assert.match(c.detail, new RegExp(`arrives just outside ${t.name}`));
   assert.match(c.gain, /Travel only/);
   // No journey, or a short one: nothing to offer.
   const near = journey(5 * 60, 50 * 60);
@@ -202,18 +203,48 @@ test('Hurry: skipping walks the party on, pays the quoted XP and gold, and charg
   assert.ok(left < skip.eta - 2 * 3600, `eta ${skip.eta} -> ${left}`);
 });
 
-test('Hurry: Arrive now puts the party at the place and ends the trip', () => {
+/** Waiting ~30 s of walking outside the place's walls, the trip still on (live play walks in). */
+function justOutside(g: E.Game, t: { id: string; p: V3 }) {
+  const left = angle(g.world!.p, t.p) * RADIUS, want = approachTiles(7, t.id);
+  assert.ok(left > want - 15 && left < want + 60, `${left.toFixed(0)} tiles out, wanted about ${want.toFixed(0)}`);
+  assert.equal(g.world!.dest?.id, t.id, 'still the destination: the party walks in');
+  assert.ok(!g.world!.flight, 'on the ground');
+}
+
+test('Hurry: Arrive now puts the party just outside the place, to walk up to it', () => {
   const { g, t } = journey(3 * 3600, 30 * 3600);
   const arrive = hurryQuotes(g).find(q => q.kind === 'arrive')!;
   G.earnGems(g, arrive.gems);
   const r = applyHurry(g, arrive, 1e12);
-  assert.ok(r.ok && r.arrived, !r.ok ? r.reason : 'arrived');
+  assert.ok(r.ok && r.arrived && r.outside, !r.ok ? r.reason : 'arrived');
   assert.equal(G.gemCount(g), 3);   // the 3 starter gems are left
-  assert.ok(angle(g.world!.p, t.p) * RADIUS < 80, 'at the place');
-  assert.equal(g.world!.dest, undefined);
+  justOutside(g, t);
 });
 
-test('Hurry: Arrive now on a chained story walk stops at this place and sets the next one', () => {
+test('Hurry: Arrive now from the airship in flight sets down outside every town, port and castle, never in it', () => {
+  const seed = 7, home = freshWorld(seed).p;
+  const towns = placesOf(seed).filter(q => (q.kind === 'town' || q.kind === 'castle' || q.kind === 'port') && angle(home, q.p) * RADIUS > 60_000).slice(0, 10);
+  let flew = 0;
+  for (const t of towns) {
+    const { g } = journey(3 * 3600, 30 * 3600);
+    const w = g.world!;
+    w.vehicles = { airship: 1, m: 1 } as never;
+    w.dest = { id: t.id, name: t.name, p: t.p };
+    w.p = walk(t.p, tangent(t.p, [0, 1, 0]), 60_000).p;
+    w.flight = { to: t.p, name: t.name };
+    const arrive = hurryQuotes(g).find(q => q.kind === 'arrive');
+    if (!arrive) continue;
+    G.earnGems(g, arrive.gems);
+    const r = applyHurry(g, arrive, 1e12);
+    if (!r.ok) continue;   // set down far out with lands beyond this party between: refused, no gems spent
+    assert.ok(r.outside, `${t.name}: not outside`);
+    justOutside(g, t);
+    flew++;
+  }
+  assert.ok(flew >= 5, `${flew} flights`);
+});
+
+test('Hurry: Arrive now on a chained story walk stops outside this place and keeps the next one', () => {
   const { g, t } = journey(7 * 3600, 30 * 3600);   // the story's road goes twice as fast (ROAD_PACE)
   const next = placesOf(7).find(q => q.id !== t.id && q.id !== 'pl:0')!;
   g.world!.dest = { ...g.world!.dest!, story: true, then: [{ id: next.id, name: next.name, p: next.p }] };
@@ -221,9 +252,9 @@ test('Hurry: Arrive now on a chained story walk stops at this place and sets the
   G.earnGems(g, arrive.gems);
   const r = applyHurry(g, arrive, 1e12);
   assert.ok(r.ok && r.arrived, !r.ok ? r.reason : '');
-  assert.ok(angle(g.world!.p, t.p) * RADIUS < 80, 'stopped at the place, not past it');
-  assert.equal(g.world!.dest?.id, next.id);
+  justOutside(g, t);
   assert.equal(g.world!.dest?.story, true);
+  assert.deepEqual(g.world!.dest?.then?.map(d => d.id), [next.id]);
 });
 
 test('Hurry: not enough gems, a stale quote or a blocked road spend nothing', () => {

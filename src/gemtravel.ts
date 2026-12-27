@@ -3,8 +3,8 @@
 // fights, no loot, no XP on the way (Hurry is the one that pays the skipped time, gems.ts hurryGems).
 //
 // Rules (the same ones the airship keeps, airship.ts, so gems never buy what the airship may not do):
-//   landing    the party lands just outside the place (GEM_TRAVEL.arrive tiles, the way a warp arrives)
-//              and walks in, so arriving is exactly what walking would do (town / dungeon arrival,
+//   landing    the party lands about 30 s of walking outside the place (offline.ts approachTiles), so you
+//              see it as you walk up (Todd 2026-12-27), and walks in, so arriving is exactly what walking would do (town / dungeon arrival,
 //              quest steps, healers).
 //   walk-only  a dungeon, cave, tower, ruin, volcano or lair approach (WALK_IN), the Starforge's last
 //              stretch (STORY_WALK) and storm no-fly zones: the party lands at the nearest allowed point
@@ -20,9 +20,10 @@ import { stormAt, walkOnlyZones, type Keepout } from './bigworld/airship';
 import { crossesWater } from './bigworld/atlas';
 import { onForgeIsle, isleCentre, MOAT_NAME, MOAT_OUT } from './bigworld/ember-isle';
 import { BLOCKED, terrain, WATER } from './bigworld/gen';
-import { angle, RADIUS, tangent, walk, type V3 } from './bigworld/sphere';
+import { angle, RADIUS, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { APPROACH_TILES } from './bigworld/offline';
 import { etaSeconds } from './bigworld/travel';
-import type { Vehicles } from './bigworld/water';
+import { crossesOcean, type Vehicles } from './bigworld/water';
 import { gemCount, spendGems } from './gems';
 
 /**
@@ -36,8 +37,6 @@ export const GEM_TRAVEL = {
   min: 3, base: 2, k: 2.5, max: 50,
   /** Closer than this (tiles) there is nothing worth skipping: just walk. */
   minTiles: 20,
-  /** Land this many tiles short of the place, facing it (a warp arrives 6 tiles out too). */
-  arrive: 6,
   /** Give up looking for firm ground (backing off along the way) after this many tiles. */
   roughMax: 600,
 } as const;
@@ -48,6 +47,9 @@ export function gemTravelGems(secs: number) {
   return Math.max(GEM_TRAVEL.min, Math.min(GEM_TRAVEL.max, Math.round(GEM_TRAVEL.base + GEM_TRAVEL.k * Math.sqrt(h))));
 }
 
+/** Tiles past the usual landing that are searched all round the place. */
+const ROUND = 45;
+
 export interface GemTravelPlan {
   ok: true;
   /** Where the party lands, and how far it then walks to the place (tiles). */
@@ -57,9 +59,11 @@ export interface GemTravelPlan {
   /** Why the landing is further out than usual (a walk-only approach, a storm), for the card. */
   note?: string;
 }
-export type GemTravelCheck = GemTravelPlan | { ok: false; reason: string };
+export type GemTravelCheck = GemTravelPlan | { ok: false; reason: string; /** Right ahead: nothing to offer. */ near?: true };
 
 export interface GemTravelOpts {
+  /** Land this many tiles short of the place's centre, facing it (default: APPROACH_TILES, a place without walls). */
+  arrive?: number;
   vehicles?: Vehicles;
   /** Walk-only zones (default: airship.ts walkOnlyZones). */
   zones?: Keepout[];
@@ -78,7 +82,8 @@ export interface GemTravelOpts {
  */
 export function planGemTravel(seed: number, from: V3, to: V3, name: string, o: GemTravelOpts = {}): GemTravelCheck {
   const total = angle(from, to) * RADIUS;
-  if (!(total >= GEM_TRAVEL.minTiles)) return { ok: false, reason: `${name} is just ahead: walk there.` };
+  const arrive = o.arrive ?? APPROACH_TILES;
+  if (!(total >= arrive + GEM_TRAVEL.minTiles)) return { ok: false, near: true, reason: `${name} is just ahead: walk there.` };
   if (o.sea !== false && !(o.vehicles?.ship || o.vehicles?.airship) && crossesWater(seed, from, to)) {
     return { ok: false, reason: `${name} lies across the sea: the party needs a ship first (main quest).` };
   }
@@ -90,25 +95,40 @@ export function planGemTravel(seed: number, from: V3, to: V3, name: string, o: G
   const firm = o.firm ?? ((p: V3) => { const t = terrain(seed, p); return !BLOCKED[t] && !WATER[t]; });
   const storm = o.storm ?? ((p: V3) => stormAt(seed, p));
   const back = tangent(to, [from[0] - to[0], from[1] - to[1], from[2] - to[2]]);
-  // Firm ground right by the place first (the usual landing, then nearer in), then outward.
-  let s: number = GEM_TRAVEL.arrive, note: string | undefined, rough = 0, near = [3, 0];
+  const clear = (p: V3) => firm(p) && !zones.some(k => angle(k.p, p) * RADIUS < k.r) && !storm(p);
+  /** Water or rock there: the same way out from the place on another side, with no sea between. */
+  const round = (r: number): V3 | null => {
+    for (let k = 1; k < 24; k++) {
+      const p = walk(to, turn(to, back, Math.ceil(k / 2) * (k % 2 ? 1 : -1) * Math.PI / 12), r).p;
+      if (clear(p) && !(o.sea !== false && crossesOcean(seed, p, to, 4))) return p;
+    }
+    return null;
+  };
+  const plan = (p: V3): GemTravelPlan => {
+    const skipped = angle(from, p) * RADIUS, secs = etaSeconds(seed, from, p, 12);
+    return { ok: true, land: p, walkIn: angle(p, to) * RADIUS, skipped, secs, gems: gemTravelGems(secs), ...(note ? { note } : {}) };
+  };
+  // Firm ground at the usual landing first (this side, then round the place), right by the place, then outward.
+  let s = arrive, note: string | undefined, rough = 0, zoned = false;
   for (let guard = 0; guard < 400; guard++) {
     if (s > total - GEM_TRAVEL.minTiles) {
       return { ok: false, reason: note ? `Not by gems from here: ${note}. Walk there.` : `No firm ground to land on near ${name}. Walk there.` };
     }
     const p = walk(to, back, s).p;
     const z = zones.find(k => angle(k.p, p) * RADIUS < k.r);
-    if (z) { note = z.why; s += Math.max(4, z.r - angle(z.p, p) * RADIUS + 4); near = []; continue; }
+    if (z) { note = z.why; s += Math.max(4, z.r - angle(z.p, p) * RADIUS + 4); zoned = true; continue; }
     const st = storm(p);
-    if (st) { note = `${st.name} rages there`; s += Math.max(4, st.r - angle(st.c, p) * RADIUS + 4); near = []; continue; }
-    if (!firm(p)) {
-      if (near.length) { s = near.shift()!; continue; }
-      rough += 4; s = Math.max(s, GEM_TRAVEL.arrive) + 4;
+    if (st) { note = `${st.name} rages there`; s += Math.max(4, st.r - angle(st.c, p) * RADIUS + 4); zoned = true; continue; }
+    const near = !zoned && s <= arrive + ROUND;
+    if (!firm(p) || (near && o.sea !== false && crossesOcean(seed, p, to, 4))) {
+      const q = near ? round(s) : null;
+      if (q) return plan(q);
+      if (!zoned && s <= arrive + ROUND && s + 4 > arrive + ROUND) for (const r of [6, 3, 0]) { const c = walk(to, back, r).p; if (clear(c)) return plan(c); }
+      rough += 4; s += 4;
       if (rough > GEM_TRAVEL.roughMax) return { ok: false, reason: `No firm ground to land on near ${name}. Walk there.` };
       continue;
     }
-    const skipped = angle(from, p) * RADIUS, secs = etaSeconds(seed, from, p, 12);
-    return { ok: true, land: p, walkIn: angle(p, to) * RADIUS, skipped, secs, gems: gemTravelGems(secs), ...(note ? { note } : {}) };
+    return plan(p);
   }
   return { ok: false, reason: `No firm ground to land on near ${name}. Walk there.` };
 }
