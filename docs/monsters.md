@@ -10,6 +10,7 @@ text there, not here.**
 | The monsters themselves, one line each, land by land | `src/monsters/roster.ts` |
 | Drawings with a body of their own, one file per category | `src/monsters/bodies/` |
 | Trait overlays (horns, frost, coral...) | `src/monsters/traits.ts` |
+| Forms: every local also comes Horned, Frosted, Mossy... | `src/monsters/forms.ts` |
 | Lands | `src/monsters/homes.ts` |
 | Categories | `src/monsters/categories.ts` |
 | Spawn rules (day, night, terrain, altitude, giants) | `src/monsters/species.ts` |
@@ -35,7 +36,7 @@ saves and quests hold them.
 
 ## Coverage
 
-150 monsters. "Own body" counts those with a drawing of their own; day and night count the locals that can
+150 monsters, 1758 counting their forms (a second overlay and a word before the name; the tables list the plain ones). "Own body" counts those with a drawing of their own; day and night count the locals that can
 appear then in the best terrain.
 
 | Land | Locals | Own body | By day | By night | Giants | Rare | Boss |

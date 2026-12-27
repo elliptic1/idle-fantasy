@@ -14,7 +14,7 @@ import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdHandAt, hdOffGrip, hdHand, hdOf
 import type { Facing } from './walk-facing';
 import { drawLantern, drawStaffLight, lightKindOf, lightsOut, type LightKind } from './lights';
 import { bulkOf } from './foe-group';
-import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
+import { drawTraits, TRAIT_HEADROOM } from './monsters/traits';
 import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
 import type { Trait } from './monsters/species';
 import { FRONTAL, lift, looksFrontal, monsterTurn, paintTurned, Recorder, TURN_STEPS, type Op } from './monsters/turned';
@@ -943,6 +943,8 @@ export function heroSheetCell(ctx: Context, g: Game, h: number, p: number, dress
 export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost';
   /** t416u: the species (monsters/species.ts): its trait overlay and accent hue, and a rare's sparkle tell. */
   species?: string; trait?: Trait; hue2?: number; shiny?: boolean;
+  /** A form's overlay on top (monsters/forms.ts formTrait: "frost:200"). */
+  trait2?: string;
   /** A treant kept small because its group has no room for another full-grown one (foe-group.ts bulkOf). */
   sapling?: boolean;
   /** Monster variety: a body plan of its own (monsters/bodies.ts) instead of its family's; unknown ids draw the family. */
@@ -1332,7 +1334,7 @@ const monsterCache = new Map<string, Sprite>();
 /** Hi-res monster frames: 8 tweened frames per archetype look, about 20-70 KB each. */
 const monsterHdCache = new Map<string, Sprite>();
 
-function buildMonster(arch: number, hue: number, k: number, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0, bodyId?: string, act = 0): Sprite {
+function buildMonster(arch: number, hue: number, k: number, f: number, seed: number, flash: boolean, res = 1, trait?: string, hue2 = 0, bodyId?: string, act = 0): Sprite {
   const cache = res > 1 ? monsterHdCache : monsterCache, cap = res > 1 ? 200 : 640;
   if (flash) {
     const base = remember(cache, monsterKey(arch, hue, k, f, seed, false, res, trait, hue2, bodyId, act), cap, () => buildMonster(arch, hue, k, f, seed, false, res, trait, hue2, bodyId, act));
@@ -1350,7 +1352,7 @@ function buildMonster(arch: number, hue: number, k: number, f: number, seed: num
 }
 
 /** A monster's drawing in its pixel grid, before the outline. `Grid`: Pix, or the Recorder that keeps its shapes (monsters/turned.ts). */
-function drawMonster<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy: number, k: number) => P, arch: number, hue: number, k: number, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, bodyId: string | undefined, act: number, extra = 0): P {
+function drawMonster<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy: number, k: number) => P, arch: number, hue: number, k: number, f: number, seed: number, res: number, trait: string | undefined, hue2: number, bodyId: string | undefined, act: number, extra = 0): P {
   const body = bodyOf(bodyId);
   if (body) return drawBody(Grid, body, hue, k, f, seed, res, trait, hue2, act, extra);
   // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
@@ -1363,7 +1365,9 @@ function drawMonster<P extends Pix>(Grid: new (w: number, h: number, ox: number,
   // t403u: the Shadow Wolf's hide is charcoal-indigo whatever the land (the hue only tints it a
   // little); it, the bats and the boars glare with red eyes.
   // t416u: the other wolves (a species trait set) wear their own land's colours, still dark.
-  const shade = toward(hue, 255, trait ? 25 : 120), fur = trait ? [0.42, 0.44, 0.5, 0.3] : [0.24, 0.32, 0.3, 0.2];
+  // (A form's overlay alone, "+horns:40", leaves the Shadow Wolf its own dark coat.)
+  const own = !!trait && !trait.startsWith('+');
+  const shade = toward(hue, 255, own ? 25 : 120), fur = own ? [0.42, 0.44, 0.5, 0.3] : [0.24, 0.32, 0.3, 0.2];
   const M: Mats = arch === 3 ? {
     hue,
     A: b.mat(ramp(shade, fur[0], fur[1])),
@@ -1388,12 +1392,12 @@ function drawMonster<P extends Pix>(Grid: new (w: number, h: number, ox: number,
     dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
   };
   MONSTERS[arch](b, M, f, r);
-  if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);   // t416u: the species' own look
+  if (trait) drawTraits(b, trait, hue, hue2, f, r, M.eye);   // t416u: the species' own look
   return b;
 }
 
 /** Monster variety: a body plan's drawing (monsters/bodies.ts), with the species' accent and trait. */
-function drawBody<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy: number, k: number) => P, body: Body, hue: number, size: number, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number, extra: number): P {
+function drawBody<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy: number, k: number) => P, body: Body, hue: number, size: number, f: number, seed: number, res: number, trait: string | undefined, hue2: number, act: number, extra: number): P {
   const k = size * (body.scale ?? 1);
   const W = (Math.ceil(((body.w ?? 32) + extra) * k) + 4) * res, H = (Math.ceil(((body.h ?? 28) + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
   const b = new Grid(W, H, Math.floor(W / 2), H - 3 * res, k * res);
@@ -1412,7 +1416,7 @@ function drawBody<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy
     dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
   };
   body.draw(b, M, f, act, r);
-  if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);
+  if (trait) drawTraits(b, trait, hue, hue2, f, r, M.eye);
   return b;
 }
 
@@ -1433,7 +1437,7 @@ function turnedMonster(turn: number, frontal: boolean, key: string, make: () => 
   });
 }
 
-const monsterKey = (arch: number, hue: number, size: number, f: number, seed: number, flash: boolean, res: number, trait: Trait | undefined, hue2: number, body: string | undefined, act: number) =>
+const monsterKey = (arch: number, hue: number, size: number, f: number, seed: number, flash: boolean, res: number, trait: string | undefined, hue2: number, body: string | undefined, act: number) =>
   `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}|${trait ?? ''}|${hue2}|${body ?? ''}|${act}`;
 
 /** Monster poses (monster variety): standing still, on the move, an attack's wind-up and its strike. */
@@ -1452,7 +1456,7 @@ export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: b
   const body = bodyOf(kind.body), bodyId = body ? kind.body : undefined;
   const res = resOf(ctx);
   const seed = (kind.seed >>> 0) & 15;
-  const trait = kind.trait, hue2 = trait || body ? Math.round((kind.hue2 ?? hue + 150) / 10) * 10 % 360 : 0;
+  const trait = kind.trait2 ? `${kind.trait ?? ''}+${kind.trait2}` : kind.trait, hue2 = trait || body ? Math.round((kind.hue2 ?? hue + 150) / 10) * 10 % 360 : 0;
   let f: number, a = 0;
   if (body) {
     // Attack poses hold two frames (a flutter at most); idling runs slower than walking.

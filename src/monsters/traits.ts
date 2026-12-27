@@ -35,6 +35,18 @@ function silhouette(b: Pix): Silhouette | null {
 export const TRAIT_HEADROOM = 8;
 
 /**
+ * A look's overlays: a species trait ("spikes"), and after a "+" a form's with its own colour
+ * ("spikes+frost:200", or "+frost:200" on a species without a trait: monsters/forms.ts).
+ */
+export function drawTraits(b: Pix, key: string, hue: number, hue2: number, f: number, r: () => number, eye: number) {
+  for (const part of key.split('+')) {
+    if (!part) continue;
+    const [trait, own] = part.split(':');
+    drawTrait(b, trait as Trait, hue, own ? +own : hue2, f, r, eye);
+  }
+}
+
+/**
  * Draw `trait` over the body in `b`. `hue2` is the species accent; `f` the animation frame
  * (0..4, fractional on hi-res frames); `r` the body's seeded random.
  */

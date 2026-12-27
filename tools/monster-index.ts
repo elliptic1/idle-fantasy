@@ -7,6 +7,7 @@ import { ARCHETYPES } from '../src/art';
 import { CATEGORIES, categoryOf } from '../src/monsters/categories';
 import { BODY_GROUPS, type Category } from '../src/monsters/bodies';
 import { canSpawn, HOMES, localsOf, ruleHint, SPECIES, speciesOf, type Species } from '../src/monsters/species';
+import { monsterCount } from '../src/monsters/forms';
 
 const HOW_TO = `# Monsters
 
@@ -20,6 +21,7 @@ text there, not here.**
 | The monsters themselves, one line each, land by land | \`src/monsters/roster.ts\` |
 | Drawings with a body of their own, one file per category | \`src/monsters/bodies/\` |
 | Trait overlays (horns, frost, coral...) | \`src/monsters/traits.ts\` |
+| Forms: every local also comes Horned, Frosted, Mossy... | \`src/monsters/forms.ts\` |
 | Lands | \`src/monsters/homes.ts\` |
 | Categories | \`src/monsters/categories.ts\` |
 | Spawn rules (day, night, terrain, altitude, giants) | \`src/monsters/species.ts\` |
@@ -50,7 +52,7 @@ const look = (s: Species) => [s.special ? 'hand-drawn' : s.body ? `\`${s.body}\`
 const when = (s: Species) => s.rank === 'boss' ? 'Guardian lair' : s.rank === 'rare' ? 'Rare' : [ruleHint(s), s.rule?.solo ? 'Giant, comes alone.' : ''].filter(Boolean).join(' ') || 'Any time';
 
 export function monsterIndex() {
-  const out = [HOW_TO, `## Coverage`, '', `${SPECIES.length} monsters. "Own body" counts those with a drawing of their own; day and night count the locals that can`,
+  const out = [HOW_TO, `## Coverage`, '', `${SPECIES.length} monsters, ${monsterCount()} counting their forms (a second overlay and a word before the name; the tables list the plain ones). "Own body" counts those with a drawing of their own; day and night count the locals that can`,
     'appear then in the best terrain.', '', row('Land', 'Locals', 'Own body', 'By day', 'By night', 'Giants', 'Rare', 'Boss'), row(...Array(8).fill('---'))];
   HOMES.forEach((h, i) => {
     const l = localsOf(i), all = speciesOf(i), sea = h.name === 'Open Sea';
