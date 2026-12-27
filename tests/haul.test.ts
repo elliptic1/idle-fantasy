@@ -165,3 +165,19 @@ test('Haul: the shape keeps its form (pullers abreast at the crew width, sled ce
   assert.ok(pose.front.x < Math.min(a.x, b.x) && pose.tail.x < pose.front.x, 'sled trails behind');
   assert.ok(crewParts([-PULL_HALF, PULL_HALF], [0, 0], 1).length > 6);
 });
+
+test('Haul: beside a landmark\'s wide wall the crew stays by the party, never thrown round to its far side (Todd 2026-12-27)', () => {
+  // A solid block 14 tiles wide and 8 deep; the party walks along it, turning on the spot now and then.
+  const wall: Obstacle[] = [];
+  for (let y = 0; y < 8; y++) for (let x = -7; x <= 7; x++) wall.push({ x, y, r: 0.62 });
+  const rig = new HaulRig(), dt = 1 / 30;
+  let far = 0;
+  for (let f = 0; f < 900; f++) {
+    const c = { x: Math.sin(f * 0.01) * 4, y: -0.9 + 0.5 * Math.sin(f * 0.037) }, a = f * 0.05, fx = Math.cos(a), fy = Math.sin(a), rx = -fy, ry = fx;
+    const base = [-0.5, 0.5].map(l => ({ x: c.x + rx * l, y: c.y + ry * l }));
+    const near = wall.filter(q => Math.abs(q.x - c.x) < 4 && Math.abs(q.y - c.y) < 4);
+    const pose = rig.step(base, base, fx, fy, rx, ry, near, dt, 2);
+    for (const p of pose.pullers) far = Math.max(far, Math.hypot(p.x - c.x, p.y - c.y));
+  }
+  assert.ok(far < 2.5, `pullers up to ${far.toFixed(1)} tiles off the party`);
+});

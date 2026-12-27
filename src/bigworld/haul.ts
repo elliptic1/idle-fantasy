@@ -67,7 +67,7 @@ export function crewParts(pl: readonly number[], pa: readonly number[], riders: 
 }
 
 const ROPE_AT = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => k / 10);
-const lo = new Float64Array(512), hi = new Float64Array(512);
+const lo = new Float64Array(2048), hi = new Float64Array(2048);
 
 export class HaulRig {
   /** The crew's lane: how far its axis is from the pullers' formation centre, across the walk (tiles). */
@@ -101,6 +101,7 @@ export class HaulRig {
         if (rel < -clear || rel > HAUL_LOOK + clear) continue;
         if (m >= lo.length) break;
         const l = cq - p.l - clear;
+        if (l > HARD_MAX || cq - p.l + clear < -HARD_MAX) continue;   // out of the crew's reach
         let k = m++;
         while (k > 0 && lo[k - 1] > l) { lo[k] = lo[k - 1]; hi[k] = hi[k - 1]; k--; }
         lo[k] = l; hi[k] = cq - p.l + clear;
@@ -199,6 +200,7 @@ export class HaulRig {
       const cl = cost(L, -1), cr = cost(R, 1);
       target = cl <= cr ? L : R;
       this.side = cl <= cr ? -1 : 1;
+      if (L < -HARD_MAX && R > HARD_MAX) target = 0;   // no way round within reach (a landmark's wall): stay by the party
     }
     target = Math.max(-HARD_MAX, Math.min(HARD_MAX, target));
     const eager = Math.abs(target) > Math.abs(lat) || inBand >= 0, k = eager ? e : back, cap = eager ? vmax : Math.min(vmax, Math.max(LAT_REST, this.pace * 0.2) * dt);
@@ -246,43 +248,47 @@ export class HaulRig {
     let lane = lat, move = Infinity;
     for (const br of [SLED_HALF, SLED_THIN, -1]) {
       const x = this.clearLane(lat, c, fx, fy, rx, ry, obs, br);
+      if (x === null) continue;
       if (Math.abs(x - lat) < move - 1e-9) { lane = x; move = Math.abs(x - lat); }
       if (move <= SNAP) break;
     }
-    return { lane, move };
+    // Hemmed in on every side: keep the lane rather than jump to the far side of what is in the way.
+    return { lane, move: move === Infinity ? 0 : move };
   }
 
-  /** The nearest lane to `lat` where every part of the crew is outside every (hard) footprint. */
-  private clearLane(lat: number, c: Pt, fx: number, fy: number, rx: number, ry: number, obs: readonly Obstacle[], bodyR: number): number {
-    for (let it = 0; it < 8; it++) {
-      let m = 0;
-      for (const q of obs) {
-        if (q.soft) continue;
-        const dx = q.x - c.x, dy = q.y - c.y, aq = dx * fx + dy * fy, cq = dx * rx + dy * ry;
-        for (const p of this.parts) {
-          if (p.body && bodyR < 0) continue;
-          const rel = aq - p.a, cl = q.r + (p.body ? Math.min(p.r, bodyR) : p.r);
-          if (Math.abs(rel) >= cl || m >= lo.length) continue;
-          const hw = Math.sqrt(cl * cl - rel * rel) + 1e-3;
-          lo[m] = cq - p.l - hw; hi[m] = cq - p.l + hw; m++;
-        }
+  /**
+   * The nearest lane to `lat` where every part of the crew is outside every (hard) footprint, or null with none
+   * within HARD_MAX of the party (Todd 2026-12-27: beside a big landmark the crew was thrown right round it).
+   */
+  private clearLane(lat: number, c: Pt, fx: number, fy: number, rx: number, ry: number, obs: readonly Obstacle[], bodyR: number): number | null {
+    let m = 0;
+    for (const q of obs) {
+      if (q.soft) continue;
+      const dx = q.x - c.x, dy = q.y - c.y, aq = dx * fx + dy * fy, cq = dx * rx + dy * ry;
+      for (const p of this.parts) {
+        if (p.body && bodyR < 0) continue;
+        const rel = aq - p.a, cl = q.r + (p.body ? Math.min(p.r, bodyR) : p.r);
+        if (Math.abs(rel) >= cl || m >= lo.length) continue;
+        const hw = Math.sqrt(cl * cl - rel * rel) + 1e-3, l = cq - p.l - hw, h = cq - p.l + hw;
+        if (l > HARD_MAX || h < -HARD_MAX) continue;
+        lo[m] = l; hi[m] = h; m++;
       }
-      // Sort and merge the blocked lanes, then step out of the one the lane is in.
-      for (let j = 1; j < m; j++) {
-        const l = lo[j], h = hi[j]; let k = j - 1;
-        while (k >= 0 && lo[k] > l) { lo[k + 1] = lo[k]; hi[k + 1] = hi[k]; k--; }
-        lo[k + 1] = l; hi[k + 1] = h;
-      }
-      let mm = 0;
-      for (let j = 0; j < m; j++) {
-        if (mm && lo[j] <= hi[mm - 1]) { if (hi[j] > hi[mm - 1]) hi[mm - 1] = hi[j]; }
-        else { lo[mm] = lo[j]; hi[mm] = hi[j]; mm++; }
-      }
-      let moved = false;
-      for (let j = 0; j < mm; j++) if (lat > lo[j] && lat < hi[j]) {
-        lat = Math.abs(lo[j] - lat) <= Math.abs(hi[j] - lat) ? lo[j] : hi[j]; moved = true; break;
-      }
-      if (!moved) return lat;
+    }
+    // Sort and merge the blocked lanes, then step out of the one the lane is in.
+    for (let j = 1; j < m; j++) {
+      const l = lo[j], h = hi[j]; let k = j - 1;
+      while (k >= 0 && lo[k] > l) { lo[k + 1] = lo[k]; hi[k + 1] = hi[k]; k--; }
+      lo[k + 1] = l; hi[k + 1] = h;
+    }
+    let mm = 0;
+    for (let j = 0; j < m; j++) {
+      if (mm && lo[j] <= hi[mm - 1]) { if (hi[j] > hi[mm - 1]) hi[mm - 1] = hi[j]; }
+      else { lo[mm] = lo[j]; hi[mm] = hi[j]; mm++; }
+    }
+    for (let j = 0; j < mm; j++) if (lat > lo[j] && lat < hi[j]) {
+      const L = lo[j] >= -HARD_MAX, R = hi[j] <= HARD_MAX;
+      if (!L && !R) return null;
+      return L && (!R || lat - lo[j] <= hi[j] - lat) ? lo[j] : hi[j];
     }
     return lat;
   }

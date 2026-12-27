@@ -2246,8 +2246,12 @@ export class World {
   private steerToDest(idle: boolean) {
     const w = this.game.world!, d = w.dest;
     if (d?.stop && d.stop.walk === undefined) return;  // wander until the stop timer calls the party back
-    if (!d || !Array.isArray(d.p) || this.campDetour || this.healGoal) { this.nearGoal = null; return; }
+    if (!d || !Array.isArray(d.p)) { this.nearGoal = null; return; }
     const p = this.pos, left = angle(p, d.p) * RADIUS;
+    // Off to a healer or a camp first. But the last stretch is walked all the same (autopilot), so arriving
+    // counts there: a party with a hero on the sled walked round a landmark for good (Todd 2026-12-27).
+    const aside = !!this.campDetour || !!this.healGoal;
+    if (aside && left >= LAST_STRETCH) { this.nearGoal = null; return; }
     // Arrived (Todd 2026-12-13): at the place, or as close as the ground lets the party get (no closer
     // for NEAR_STALL s within NEAR_GOAL tiles: a ledge, the last of a range). Never a loop at the door.
     // A 3D landmark is reached at its foot (as checkPlaces finds it), not after pacing round it for its middle.
@@ -2274,7 +2278,7 @@ export class World {
     if (d.vehicle && there) { this.startVehicleScene(d.vehicle, d.name); return; }
     // The airship (airship.ts, Final Fantasy rules): walk to where it is parked, board, fly, set down
     // on clear ground near the destination and walk in. Only when that beats walking all the way.
-    const ship = this.flight || d.stop ? null : this.parkedShip();   // (a stop's place is walked to from where it landed)
+    const ship = this.flight || d.stop || aside ? null : this.parkedShip();   // (a stop's place is walked to from where it landed)
     if (ship) {
       const trip = this.tripTo(d, ship);
       if (trip.fly && trip.land) {
@@ -2294,7 +2298,7 @@ export class World {
     }
     // [ports] Across the water (ports.ts): walk to where the ship is docked, board, sail to the harbour by
     // the destination and walk in from there.
-    const sea = this.flight || d.stop ? null : this.seaTrip(d);
+    const sea = this.flight || d.stop || aside ? null : this.seaTrip(d);
     if (sea) {
       const at = harbourAt(this.game.seed, sea.board).p, toShip = angle(p, at) * RADIUS;
       if (toShip <= AT_DOCK * 2 || this.dockStalled(sea.board.id, toShip)) {
@@ -2308,7 +2312,7 @@ export class World {
       }
       return;
     }
-    if (!d.stop) this.acrossOnFoot(d, left, idle);
+    if (!d.stop && !aside) this.acrossOnFoot(d, left, idle);
     // A boss door (the story's dungeon step): walk straight in; the dungeon takes it from here.
     if (d.hold && there) { this.enterDest(d.id); return; }
     // Explore This Area, the trip there: arriving starts the roaming (the next waypoint, inside the area).

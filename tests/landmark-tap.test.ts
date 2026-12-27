@@ -14,6 +14,7 @@ import { homeOf, placesOf } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { peekStructure } from '../src/bigworld/structures';
 import { colAt, pxAt, rowAt } from '../src/bigworld/view3d';
+import { vitalsOf } from '../src/vitals';
 
 const stub: any = new Proxy(function () {}, {
   get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h })
@@ -176,6 +177,21 @@ test('the party gets there: found, and the destination is done', t => {
     assert.ok(done - found > -3 && done - found - looking < 3, `${name}: found at ${found.toFixed(1)} s but arrived at ${done.toFixed(1)} s`);
     assert.ok(off < R + 8, `${name}: ${off.toFixed(1)} tiles off`);
   }
+});
+
+test('with heroes on the sled and a healer far off, the party still arrives and does not walk round it for good (Todd 2026-12-27)', () => {
+  const q = landmark('The Beacon Hill'), s = scene(q, 25, 14), v = vitalsOf(s.g);
+  const down = () => { for (const i of [2, 3]) { v.ko[i] = true; v.hp[i] = 0; } };
+  down();
+  s.w.setDestination({ id: q.id, name: q.name, p: q.p });
+  let healing = false, done = -1;
+  for (let f = 0; f < 30 * 60 && done < 0; f++) {
+    s.w.update(DT, 0); s.quiet(); down();
+    healing ||= !!s.W.healGoal;
+    if (!s.w.destination) done = f * DT;
+  }
+  assert.ok(healing, 'a healer is on its mind');
+  assert.ok(done >= 0, 'arrived');
 });
 
 test('open ground well away from any landmark is still a steer', () => {
