@@ -118,6 +118,7 @@ const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteM
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
 import { bulkOf, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, logical, stageFeet, stagePx, setBase, BASE, STAGE_BOTTOM, STAGE_TOP, type MiniStage } from './projection';
+import { bestYaw, fightCam, onStage, placeFoes, type FoeSlot, type Probe } from './bigworld/fight-ground';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { lull, LULL_ARRIVE, WILD_GREAT, WILD_LOOT, wildMore, wildPain, WILD_XP } from './bigworld/fight-pace';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
@@ -221,6 +222,7 @@ const TRAVEL_OUT = 0.5, TRAVEL_IN = 0.8;
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
 /** GB-137: where the campfire stands on the stage (canvas px), a little ahead of the party's feet. */
+const ease01 = (t: number) => t * t * (3 - 2 * t);
 const CAMP_AT = stageFeet(0, 0.9);
 /** Campfire scene points (fire sprite units at the stage hero scale) in canvas px / stage ground units. */
 const campPx = (x: number, y: number) => ({ x: CAMP_AT.x + x * HERO_SCALE, y: CAMP_AT.y + y * HERO_SCALE });
@@ -916,6 +918,15 @@ export class World {
   /** The map group's screen spots this frame, and the ones a starting fight eases its foes out of. */
   private foeMap: { x: number; y: number; k: number }[] = [];
   private foeFrom: { x: number; y: number; k: number }[] | null = null;
+  /**
+   * The ground each foe of a fight on the map stands on (fight-ground.ts): `at` is where it is now, easing to
+   * `goal`; `k` its drawn size. Every frame their stage spots (side, fwd) follow from these. `scale`: the view it was laid out for.
+   */
+  private fightSpots: { of: Battle; peaceful: boolean; scale: number; slots: FoeSlot[]; foes: { at: V3; goal: V3; k: number }[] } | null = null;
+  /** The turn the view still has to make so the fight stands on good ground (radians). */
+  private fightTurn = 0;
+  /** Peaceful View's camera and fighters easing into a fight (0..1), as stageT does for a staged one. */
+  private fightT = 0;
   /** Seconds of the victory hop left after a won fight on the map. */
   private victoryT = 0;
   private trail: V3[] = [];
@@ -6004,11 +6015,84 @@ export class World {
   /** The camera before the look-around tilts it (raised, where it swung round into a hill). */
   private get levelCamera(): Cam { return raised(this.chaseCamera, this.look.lift); }
   private get chaseCamera(): Cam {
-    if (this.peacefulView) return this.scout.camera(camAt(this.zoom));
+    if (this.peacefulView) return this.peacefulCam(this.zoom, this.inside ? 0 : ease01(this.fightT));
     const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.inside ? 1 : 1 + (CAMP_CLOSER - 1) * this.campScene.k) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
     if (this.inside) return walk;
     const cam = this.scout.camera(walk), shot = this.arrival?.shot;
     return shot ? mixCam(cam, shot.cam, this.arrival!.pose.w) : cam;
+  }
+
+  /** Peaceful View's camera; `w`: how far it has risen for a fight (the low camera sees too little ground for two rows of foes). */
+  private peacefulCam(zoom: number, w: number): Cam {
+    const c = camAt(zoom);
+    return this.scout.camera(w > 0 ? mixCam(c, fightCam(c), w) : c);
+  }
+
+  /**
+   * Stand the foes of a fight on the map on real ground (fight-ground.ts): laid out once, for the camera the
+   * fight settles into, then projected afresh every frame, so they keep their feet on the land as the view moves.
+   */
+  private groundFight(dt: number, pc: { x: number; y: number } | null, h0: number) {
+    const b = this.battle, chart = this.chart, g3 = this.g3;
+    if (!b || this.inside || !pc) { this.fightSpots = null; this.fightTurn = 0; return; }
+    const pos = this.pos, up = this.camUp ?? this.heading, alt0 = g3.altAt(chart, pc.x, pc.y);
+    const axes = (u: V3) => ({ f: chart.dir(u), r: chart.dir(norm(cross(u, pos))) });
+    // The camera at the end of the ease in.
+    const cam = this.peacefulView ? this.peacefulCam(this.zoomGoal, 1) : this.scout.camera(camAt(Math.max(0, this.zoomGoal), STAGE_CLOSER));
+    const mini = this.peacefulView ? { k: cam.heroScale / HERO_SCALE, y: rowAt(cam, cam.dp, 0) } : null;
+    const scale = (mini?.k ?? 1) / pxAt(cam, cam.dp);
+    let fs = this.fightSpots;
+    if (!fs || fs.of !== b || fs.peaceful !== this.peacefulView || Math.abs(Math.log(scale / fs.scale)) > 0.2) {
+      const old = fs?.of === b ? fs : null;
+      const slots = old?.slots ?? b.foes.map(m => ({ ...stageFeet(m.side, m.fwd), size: m.look.size, bulk: bulkOf(m.look), fly: monsterRig(m.look, 0).body === 'winged' }));
+      const ship = this.game.world!.airship?.p, sc = ship ? chart.toChart(ship) : null, sea = this.boat;
+      const probeAt = (yaw: number): Probe => {
+        const { f, r } = axes(turn(pos, tangent(pos, up), yaw));
+        return (lat, fwd, fly) => {
+          const x = pc.x + f.x * fwd + r.x * lat, y = pc.y + f.y * fwd + r.y * lat;
+          if (x < 1 || y < 1 || x >= WIN - 1 || y >= WIN - 1) return { rel: 0, bad: true };
+          const v = chart.fromChart(x, y), wet = chart.water(v);
+          const bad = (wet ? !sea && !fly : (sea && !fly) || chart.partyBlocked(v))
+            || (!!sc && Math.hypot(sc.x - x, sc.y - y) < 2.6)
+            || chart.pois.some(q => Math.hypot(q.cx - x, q.cy - y) < 1.2);
+          return { rel: g3.altAt(chart, x, y) - alt0, bad };
+        };
+      };
+      const yaw = old ? 0 : bestYaw(cam, mini, slots, probeAt), { f, r } = axes(turn(pos, tangent(pos, up), yaw));
+      this.fightTurn = old ? this.fightTurn : yaw;
+      const foes = placeFoes(cam, mini, slots, probeAt(yaw)).map((q, j) => {
+        const goal = chart.fromChart(pc.x + f.x * q.fwd + r.x * q.lat, pc.y + f.y * q.fwd + r.y * q.lat);
+        return { at: old?.foes[j]?.at ?? goal, goal, k: q.k };
+      });
+      fs = this.fightSpots = { of: b, peaceful: this.peacefulView, scale, slots, foes };
+    }
+    // This frame's view, without the look-around's turn and tilt.
+    const now = this.chaseCamera, m1 = this.mini && { k: now.heroScale / HERO_SCALE, y: rowAt(now, now.dp, 0) }, { f, r } = axes(up), det = f.x * r.y - f.y * r.x;
+    b.foes.forEach((m, j) => {
+      const s = fs!.foes[j];
+      if (!s) return;
+      if (s.at !== s.goal) {
+        const e = Math.min(1, dt * 5), d = angle(s.at, s.goal) * RADIUS;
+        s.at = d < 0.02 ? s.goal : norm([0, 1, 2].map(i => s.at[i] + (s.goal[i] - s.at[i]) * e) as unknown as V3);
+      }
+      const c = chart.toChart(s.at);
+      if (!c) return;
+      const dx = c.x - pc.x, dy = c.y - pc.y;
+      const q = onStage(now, m1, (f.x * dy - f.y * dx) / det, (dx * r.y - dy * r.x) / det, g3.altAt(chart, c.x, c.y) - h0);
+      Object.assign(m, groundAt(q.x, q.y));
+    });
+  }
+
+  /** How far the land under hero i's battle spot lifts it off the stage's flat line (stage px, up negative), easing out on its run to a foe. */
+  private heroLift(i: number, b: Battle) {
+    const pc = this.fightSpots ? this.chart.toChart(this.pos) : null;
+    if (!pc) return 0;
+    const cam = this.chaseCamera, mk = this.mini?.k ?? 1, home = partyHome(i), h = stageFeet(home.side, home.fwd), up = this.camUp ?? this.heading;
+    const d = depthOfRow(cam, PARTY_Y + (h.y - PARTY_Y) * mk), lat = (h.x - CX) * mk * d / cam.f, fwd = d - cam.dp;
+    const f = this.chart.dir(up), r = this.chart.dir(norm(cross(up, this.pos)));
+    const rel = this.g3.altAt(this.chart, pc.x + f.x * fwd + r.x * lat, pc.y + f.y * fwd + r.y * lat) - this.h0;
+    const run = clamp((partyFwd(i, b) - home.fwd) / Math.max(0.5, b.foes[0].fwd - home.fwd), 0, 1);
+    return clamp(-rel * cam.vz * pxAt(cam, d) / mk, -14, 10) * (1 - run);
   }
 
   /** Screen row of the party's feet: PARTY_Y in the chase view; up high or looking around, the ground at its depth. */
@@ -6077,6 +6161,7 @@ export class World {
     const staged = !!this.battle && !this.inside && !this.peacefulView;
     this.stageT = clamp(this.stageT + (staged ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
     this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
+    this.fightT = clamp(this.fightT + (this.battle && !this.inside && this.peacefulView ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
     // GB-137: the campfire rest clears its ground like a fight does (props round it fade, ones in front thin out)
     const camped = !this.peacefulView && !staged && !this.inside && this.campScene.on;
     // Props clear the fight in Peaceful View too, where it plays as a miniature on the map (Todd 2026-12-24:
@@ -6101,6 +6186,7 @@ export class World {
     const cam = this.camera;
     this.mini = this.peacefulView ? { k: cam.heroScale / HERO_SCALE, y: rowAt(cam, cam.dp, 0) } : null;
     const pc = chart.toChart(this.pos), vpc = chart.toChart(p);
+    this.groundFight(dt, chart.toChart(this.pos), this.h0 < 0 && pc ? g3.altAt(chart, pc.x, pc.y) : this.h0);
     // A fight in or beside a forest stands in a clearing ringed by trees (backdrop.ts, t415u): laid
     // out once per fight, faded in and out with the staging camera.
     if (staged && !this.ring && pc) this.ring = this.makeRing(pc);
@@ -7323,6 +7409,10 @@ export class World {
       const step = looseStep(this.loose, a, dt, this.clock - this.steerAt < 0.6);
       u = rot(u, r, step);
     } else this.loose.v = 0;   // a fight, a rest or a defeat: the view holds still, and starts again from rest
+    if (this.fightTurn && this.battle) {   // ...but turns a little at the start to where the foes have ground to stand on (groundFight)
+      const a = Math.abs(this.fightTurn) < 0.003 ? this.fightTurn : this.fightTurn * Math.min(1, dt * 5);
+      u = rot(u, norm(cross(u, p)), a); this.fightTurn -= a;
+    }
     this.camUp = u;
     this.bodyUp = b;
     // The look-around (lookout.ts): the view pans off the road and back; the heading itself is kept.
@@ -7476,7 +7566,9 @@ export class World {
     // On the overworld the fight plays out right on the map (design §3.3): no dim, no floor; heroes
     // and foes ease from their map spots to their battle spots as the camera comes in.
     const seamless = !this.inside || !!this.inside.squad;
-    const k = seamless && !this.peacefulView ? this.stageK : 1;
+    const mini = !this.inside && this.peacefulView ? this.mini : null;   // its map spots, in stage px
+    const k = !seamless ? 1 : !this.peacefulView ? this.stageK : mini ? ease01(this.fightT) : 1;
+    const mapSpot = (q: { x: number; y: number }) => stagePx(q.x, q.y, mini);
     if (!seamless) {
       ctx.globalAlpha = 0.62;
       box(ctx, '#05040a', 0, 0, W, H);
@@ -7510,9 +7602,10 @@ export class World {
       if (!foeVisible(b, j)) return;
       const to = stageFeet(m.side, m.fwd);
       // From its spot on the map (or, with none, stepping in from a little way off).
-      const from = this.foeFrom?.[j] ?? { x: to.x, y: to.y - 26, k: 0.55 };
+      const met = this.foeFrom?.[j], from = met ? { ...mapSpot(met), k: met.k / (mini?.k ?? 1) } : { x: to.x, y: to.y - (this.fightSpots ? 8 : 26), k: 0.55 };
+      const size = this.fightSpots?.foes[j]?.k ?? 1;
       const at = k >= 1 ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
-      const fk = k >= 1 ? 1 : from.k + (1 - from.k) * k;
+      const fk = k >= 1 ? size : from.k + (size - from.k) * k;
       if (gpu && foeStanding(b,j)) actors.push({ ...at, k:fk, rig:monsterRig(m.look,this.clock) });
       objs.push({ y: at.y, draw: () => {
         const up = foeStanding(b, j), size = m.look.size, bulk = bulkOf(m.look);
@@ -7541,16 +7634,18 @@ export class World {
     // Heroes: party.ts formation units mapped onto the stage (the arc, or the low line for groups).
     // Victory: every won fight ends with each hero's own dance (party.ts, GB-136), carried on as the camera eases out.
     for (let i = 0; i < 4; i++) {
-      const spot = stageFeet(partySide(i), partyFwd(i, b)), to = afloat ? fightSpot(afloat, spot.x, spot.y, this.clock) : spot;
-      const from = this.heroAt[i];
+      const spot = stageFeet(partySide(i), partyFwd(i, b)), rise = afloat ? 0 : this.heroLift(i, b);
+      spot.y = Math.round(spot.y + rise);
+      const to = afloat ? fightSpot(afloat, spot.x, spot.y, this.clock) : spot;
+      const from = this.heroAt[i] && mapSpot(this.heroAt[i]);
       const at = k >= 1 || !from ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
-      const k0 = this.inside ? 1 : this.camera.heroScale;
+      const k0 = this.inside ? 1 : this.camera.heroScale / (mini?.k ?? 1);
       const hk = k >= 1 || !from ? HERO_SCALE : k0 + (HERO_SCALE - k0) * k;
       const job = g.heroes[i].job, held = this.partyLv > 0 && lanternState(i).at !== 'ground' ? lightKindOf(job) : undefined;
       if (gpu) actors.push({ ...at, k:hk, rig:{ body:'hero', height:36, job, swing:shadowSwing(i), lit: held } });
       if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
       // The lantern it put down stands by its home spot while it runs out and back.
-      const home = partyHome(i), hs = stageFeet(home.side, home.fwd), lit = afloat ? fightSpot(afloat, hs.x, hs.y, this.clock) : hs;
+      const home = partyHome(i), hs = stageFeet(home.side, home.fwd), lit = afloat ? fightSpot(afloat, hs.x, hs.y, this.clock) : { x: hs.x, y: Math.round(hs.y + rise) };
       // Its light this very frame, in hand or standing on the ground: the shadows are laid before it is drawn.
       const feet = (p: { x: number; y: number }, s: number) => (c: CanvasRenderingContext2D) => { c.translate(p.x, p.y); c.scale(s, s); };
       findLights(ctx, feet(lit, HERO_SCALE), undefined, () => 0, c => drawLanternDown(c, i, this.clock), 36 * hk / 18);
@@ -10050,7 +10145,7 @@ export class World {
     const seed = hash(this.game.seed ^ 0x415b, chart.tid[idx] & 0xffff, chart.tid[idx] >>> 16);   // tid: the tile's identity hash
     const cam = camAt(this.zoom, STAGE_CLOSER), h0 = this.h0;
     // Laid out for the chase view the fight is staged in, not one still swinging back from a look around.
-    const up = this.camUp ?? this.heading, f = chart.dir(up), r = chart.dir(norm(cross(up, this.pos)));
+    const up = turn(this.pos, tangent(this.pos, this.camUp ?? this.heading), this.fightTurn), f = chart.dir(up), r = chart.dir(norm(cross(up, this.pos)));
     const trees: { v: V3; size: number; look: number }[] = [];
     for (const t of backdropRing(seed, foeY, heroY)) {
       // March out along the tree's screen column until the ground reaches its row.

@@ -248,8 +248,9 @@ function stepFwd(i: number) {
 function stepVec(i: number): [number, number] {
   const bs = baseSide(i), bf = baseFwd(i);
   if (groupMode) { const f = stepFrac(i); return [(stepSide(i) - bs) * f, (stepFwd(i) - bf) * f]; }
-  const L = stepLen(i) / lastArcR;
-  return [-bs * L, (lastFoeZ - bf) * L];
+  // A lone foe may stand off the arc's centre, where the ground is good (bigworld/fight-ground.ts).
+  const f = scene?.foes[0], L = stepLen(i) / lastArcR;
+  return [((f ? f.side : 0) - bs) * L, ((f ? f.fwd : lastFoeZ) - bf) * L];
 }
 
 // GB-136: the run back is the hero's own, after its turn: the turn ends at 0.8 of HERO_TURN as
