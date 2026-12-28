@@ -104,7 +104,8 @@ export interface InteriorProgress extends TownRec { f: number; c: number[]; m?: 
   /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;
   /** Spots past the 30th (spotFound): 30 bits per entry. The layout revision the finds belong to (interior.ts LAYOUT_REV). */ xw?: number[]; lv?: number;
   /** World rev 7: day a villager here last told of a new place. */ r?: number;
-  /** Inside a landmark not claimed yet (landmark-interior.ts): the rooms looked into (bits). Dropped once it is claimed. */ hr?: number }
+  /** Inside a landmark not claimed yet (landmark-interior.ts): the rooms looked into (bits). Dropped once it is claimed. */ hr?: number;
+  /** The Starforge (starforge-interior.ts): captains beaten (a bit per hall), sights seen (bits per hall); once the Heart is beaten (`b`), the day of the latest round and whether its echo is beaten. */ mf?: number; lk?: number[]; rd?: number; rb?: 1 }
 export const INTERIOR_CAP = 300;
 
 /** Bits per number in a save's wide bitmask (spots, a town's or castle's chests). */

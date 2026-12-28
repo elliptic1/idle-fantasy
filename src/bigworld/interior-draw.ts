@@ -4,6 +4,7 @@ import { ihash } from './noise';
 import { T, THEMES, type Floor, type Theme } from './interior';
 import { decorAt } from './squad';
 import { castleArt, castleTile, FLOORS, floorTexture, keepFloors, layFloors, textureSpecks } from './castle-draw';
+import { forgeLive, renderForge } from './starforge-draw';
 import { castleGate, townArt, townFeatures, townTile, townTree, wearSkin } from './town-draw';
 import { HOME_SKIN, skinTheme, type TownSkin } from './town-skin';
 export { renderRoofs, renderTowers, type GateTower, type Roof } from './town-draw';
@@ -20,6 +21,7 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false,
   if (f.tier) wearSkin(skin);
   ctx.fillStyle = '#07060c';
   ctx.fillRect(0, 0, c.width, c.height);
+  if (theme === 'forge') { renderForge(ctx, f, seed); return c; }
   const at = (x: number, y: number) => x < 0 || y < 0 || x >= f.w || y >= f.h ? T.Wall : f.tiles[y * f.w + x];
   // Towns (town-draw.ts): which building each tile belongs to, and what stands where.
   const town = !!f.tier, art = town ? townArt(f) : null;
@@ -327,6 +329,7 @@ export function drawLamp(ctx: Ctx, px: number, py: number, clock: number) {
 
 /** Animated tiles drawn over the static floor: hazards shimmer, the portal swirls. */
 export function drawLive(ctx: Ctx, f: Floor, theme: Theme, ox: number, oy: number, clock: number, x0: number, y0: number, x1: number, y1: number, skin: TownSkin = HOME_SKIN) {
+  if (theme === 'forge') { forgeLive(ctx, f, ox, oy, clock, x0, y0, x1, y1); return; }
   const th = f.tier ? skinTheme(skin) : THEMES[theme];
   for (let y = Math.max(0, y0); y <= Math.min(f.h - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(f.w - 1, x1); x++) {
     const t = f.tiles[y * f.w + x], px = ox + x * TILE, py = oy + y * TILE;

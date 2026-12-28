@@ -6,6 +6,7 @@ import { ihash } from './noise';
 import { townFloor } from './town-gen';
 import { siteFloor } from './quest-visit';
 import { hallFloor, hallFor, HALL_THEME, type Hall, type HallFloor } from './landmark-interior';
+import { forgeHall, HALLS, type Sight } from './starforge-interior';
 import { castleFloor as keepFloor, castleStyle, STYLE_THEME, type Keep, type Say, type Who } from './castle-gen';
 import type { CastleRoom } from './town-life';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
@@ -14,6 +15,8 @@ export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | '
   // Big castles (castle-gen.ts): one style per region (stone is 'castle').
   // Inside landmarks (landmark-interior.ts): a hollow tree, a dwarven hall, a lighthouse, a drowned temple.
   | 'hollow' | 'dwarf' | 'lamp' | 'temple'
+  // The Starforge (starforge-interior.ts).
+  | 'forge'
   | 'keep_sand' | 'keep_ice' | 'keep_elven' | 'keep_dark' | 'keep_sea';
 export const T = {
   Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16,
@@ -97,6 +100,8 @@ export interface Floor {
   features?: Feature[];
   /** Inside a landmark (landmark-interior.ts): its rooms and what claims it. */
   hall?: HallFloor;
+  /** The Starforge (starforge-interior.ts): the hall's name, the captain at its stairs, and what there is to look at. */
+  name?: string; captain?: string; sights?: Sight[];
 }
 /**
  * Something to do or to look at: a telescope, a cauldron, a grave, a stage, a caged beast. `at` is the thing (it may be
@@ -157,6 +162,8 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
   dwarf: { wall: '#565a66', top: '#868c9a', floor: '#33353f', floor2: '#3a3c47', accent: '#ffb040', hazard: '#c85a20', label: 'Dwarven hall' },
   lamp: { wall: '#a8a49c', top: '#e4e0d4', floor: '#6a4c32', floor2: '#745438', accent: '#ffe066', hazard: '#3a78b8', label: 'Lighthouse' },
   temple: { wall: '#4a7078', top: '#86b0b0', floor: '#28444c', floor2: '#2e4c54', accent: '#7ae0d0', hazard: '#2a7ca0', label: 'Drowned temple' },
+  // The Starforge: black iron over fire.
+  forge: { wall: '#3a2e38', top: '#54424e', floor: '#2a2028', floor2: '#30252d', accent: '#ffb040', hazard: '#e04c10', label: 'The heart of the world' },
   // Big castles (castle-gen.ts): sandstone, ice, elven white-and-green, dark basalt, sea-white.
   keep_sand: { wall: '#a8885a', top: '#e0c890', floor: '#7a6448', floor2: '#826a4e', accent: '#d8802c', hazard: '#3a9ac8', label: 'Sandstone castle' },
   keep_ice: { wall: '#7a98b8', top: '#d8ecf8', floor: '#4a5c74', floor2: '#52647c', accent: '#9fe0ff', hazard: '#6ac0f0', label: 'Ice castle' },
@@ -196,8 +203,8 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
     return { ...base, kind: 'dungeon', theme, floors: Math.min(5, 3 + Math.floor(Math.max(0, level) / 4)) };
   }
   if (poi.kind !== 'dungeon') return null;
-  // The Starforge (design §12): the world's cold forge-heart, five floors down.
-  if (poi.id === STARFORGE_ID) return { ...base, level: STARFORGE_THREAT, kind: 'dungeon', theme: 'volcano', floors: 5 };
+  // The Starforge (design §12): the world's cold forge-heart, nine great halls down.
+  if (poi.id === STARFORGE_ID) return { ...base, level: STARFORGE_THREAT, kind: 'dungeon', theme: 'forge', floors: HALLS.length };
   const theme = h % 4 === 0 ? 'tower' : PALETTE_THEME[palette] ?? 'cave';
   return { ...base, kind: 'dungeon', theme, floors: Math.min(5, 2 + Math.floor(Math.max(0, level) / 3) + ((h >>> 3) & 1)) };
 }
@@ -265,6 +272,7 @@ export function generateFloor(plan: InteriorPlan, floor: number, day = 0, opts: 
   if (plan.kind === 'town') return townFloor(plan, day, !!opts.unlocked);
   if (plan.hall) return hallFloor(plan);
   if (plan.kind === 'site') return siteFloor(plan);
+  if (plan.theme === 'forge') return forgeHall(plan, floor);
   const rnd = (() => { let k = 0; const base = ihash(plan.seed ^ 0xd00d, hashId(plan.id), floor); return () => ihash(base, k++, 7); })();
   const tower = plan.theme === 'tower';
   const W = tower ? 18 : 24, H = tower ? 18 : 24;

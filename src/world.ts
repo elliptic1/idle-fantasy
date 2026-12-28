@@ -23,6 +23,7 @@ import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { altitudeAt, paletteBlend, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { FORGE_REV, VAULT } from './bigworld/starforge-interior';
 import { generateFloor, hashId, LAYOUT_REV, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { InteriorTrail } from './bigworld/interior-trail';
 import { drawLamp, drawLive, renderFloor, renderRoofs, renderTowers, TILE, type GateTower, type Roof } from './bigworld/interior-draw';
@@ -93,7 +94,7 @@ import { drawActivity, drawEmote, drawFolk, drawFx, drawGlint, drawRareStall, dr
 import { markSeen, settleVenue, STRANGER_STOP, strangerSpot, visitStop, whereIn, type Perk, type VenueOut } from './bigworld/town-venues';
 import { NIGHT_SECS, townTour, type TourExtra } from './bigworld/town-tour';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, onHunt, type FoeTraits, type Pick } from './bigworld/engage';
-import { chestTaken, Explorer, interiorProgress, markSpot, resetLayout, SHARD_CAP, spotFound, takeChest, type WorldSave } from './bigworld/explore';
+import { chestTaken, Explorer, interiorProgress, type InteriorProgress, markSpot, resetLayout, SHARD_CAP, spotFound, takeChest, type WorldSave } from './bigworld/explore';
 import { EventBus, type WorldEvents } from './bigworld/events';
 import { RoadFolk, stopForTalk, type Folk } from './bigworld/roadfolk';
 import { Wildlife, type Animal, type View as WildView } from './bigworld/wildlife';
@@ -291,6 +292,12 @@ const SEA_VIEW = 170, SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'ca
 const SHARD_REACH = 4;
 /** Places whose own inside claims them (claimInside), as a landmark's does: not towns and ports, claimed on arrival. */
 const CLAIM_INSIDE = new Set<string>(['castle', 'dungeon', 'ruins', 'tower', 'cave', 'volcano', 'wonder', 'wreck']);
+/** How long the party stands at a sight in the Starforge (s): time to read it. */
+const SIGHT_SECS = 5.5;
+/** Fewest steps between fights in its halls: they are long, and there is much to see. */
+const FORGE_STEPS = 24;
+/** The Starforge is huge: its Enter button shows this near it (tiles). */
+const FORGE_DOOR = 40;
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
@@ -517,7 +524,7 @@ interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?
   tapped?: boolean; born?: number }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
 interface Member extends MemberSpec { hp: number; max: number }
-type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot' | 'shelf'; at: Cell; index?: number };
+type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot' | 'shelf' | 'sight'; at: Cell; index?: number };
 interface Offer { slot: number; tier: number; price: number; label: string; bit: number; /** The rare travelling merchant's ware (town-life.ts). */ rare?: true }
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
 interface Inside {
@@ -1057,6 +1064,8 @@ export class World {
   private inTown = false;
   /** The town, port or castle the party stands in on the overworld (checkRegion), for the Enter button. */
   private townHere: ChartPoi | null = null;
+  /** The dungeon whose gate the party stands at, if it can go in (door). */
+  private gateHere: ChartPoi | null = null;
   private inPort = false;
   private inDread = false;
   private placeKey = '';
@@ -1579,6 +1588,8 @@ export class World {
     // Passing over a town in the airship is not being in it (the flight theme keeps playing).
     this.inTown = !!town && !this.flight;
     this.townHere = this.inTown ? town! : null;
+    this.gateHere = this.flight ? null : this.walkChart.pois.find(q => ENTERABLE.has(q.kind) && q.kind !== 'castle' && (q.id === STARFORGE_ID || !this.game.world!.interiors?.[q.id]?.b)
+      && (angle(q.p, this.pos) * RADIUS < (q.id === STARFORGE_ID ? FORGE_DOOR : 7) || this.withinWalls(this.pos, q.id))) ?? null;
     this.inPort = !this.flight && town?.kind === 'port';
     // Castle camps within a day or so of walking are heard of (on the Map as rumours) until reached.
     for (const c of campsNear(this.game.seed, this.pos, CAMP_HEAR)) this.explorer.addRumour(c.id);
@@ -2391,6 +2402,8 @@ export class World {
       this.decide('dest', `arrived at ${d.name}${next ? `, on to ${next.name}` : ''}`);
       this.arrivedAt = { id: d.id, until: this.clock + DEST_GRACE };
       this.advanceDest(d);
+      // Sent to a dungeon or castle from the Map: in at once (Todd 2026-12-28: "they just tag it and keep walking").
+      if (!d.stop && !next && this.enterDest(d.id)) return;
       this.signals.toast({ title: `Arrived at ${d.name}`, detail: d.stop ? 'The party explores here for 45 seconds, then flies on.' : next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
       // A place to go into (a dungeon at the end of a Walk there): in now, wherever the ground stopped the party.
       if (stalled) this.enterDest(d.id);
@@ -4085,9 +4098,12 @@ export class World {
         // cleared, whose line the journal has dropped, is not gone into again: it is noted down here.
         const cleared = !!g.world!.interiors?.[q.id]?.b;
         if (isNew && cleared) { ex.record(entry); this.payClaim(q); }
-        if (cleared) return;
-        // Left a moment ago: not straight back in, unless it is still to claim and the party is sent there again.
-        if (now - last < 10 * 60_000 && !(isNew && !dest?.hold && !this.hallLeft(q.id))) return;
+        // The player sent the party here (not the story's own held walk): in, however lately it left. The Starforge
+        // opens again even beaten (Todd 2026-12-28).
+        const sent = dest?.id === q.id ? !dest.hold : this.seeking(q.id);
+        if (cleared && !(sent && q.id === STARFORGE_ID)) return;
+        // Left a moment ago: not straight back in, unless the party is sent there again.
+        if (now - last < 10 * 60_000 && !sent && !(isNew && !dest?.hold && !this.hallLeft(q.id))) return;
         // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
         if (this.foeHolds(q.id) || this.battle) {
           if (isNew && (!this.arrivedAt || this.clock >= this.arrivedAt.until)) this.arrivedAt = { id: q.id, until: this.clock + DEST_GRACE };
@@ -8157,31 +8173,55 @@ export class World {
 
   private progress() { return interiorProgress(this.game.world!, this.inside!.plan.id); }
 
+  // ---- the Starforge (starforge-interior.ts) -------------------------------------------------
+  private get inForge() { return this.inside?.plan.id === STARFORGE_ID; }
+  /** How deep the party is, in floors of an ordinary dungeon: the forge's nine halls climb as its five floors did. */
+  private depth() { const s = this.inside!; return this.inForge ? s.floor * 4 / (s.plan.floors - 1) : s.floor; }
+  /** Whose creatures live in here: the land's own; in the Starforge, whatever land it stands in, the lava's. */
+  private insideLand() { return this.inForge ? HOME.Ember : familyOf(this.planet.regions[this.inside!.plan.region]?.palette ?? 0); }
+  private captainDown() { const r = this.progress(); return this.inForge ? !!((r.mf ?? 0) & 1 << this.inside!.floor) : !!r.m; }
+  private bossDown() { const r = this.progress(); return this.inForge && r.rd !== undefined ? !!r.rb : !!r.b; }
+  /**
+   * Going into the Starforge again. Beaten, it is open for good: the first visit of a day is a new round (captains, an
+   * echo of the Heart, the vault's chests), later ones that day a walk through quiet halls once the echo is beaten.
+   */
+  private forgeAgain(r: InteriorProgress, resume: boolean): boolean {
+    const old = resetLayout(r, FORGE_REV);
+    if (old) { r.f = 0; delete r.m; delete r.mf; delete r.lk; }
+    if (r.b && !resume) {
+      if (r.rd !== DAY()) { r.rd = DAY(); r.f = 0; delete r.mf; delete r.rb; delete r.lk; r.c[VAULT] = 0; }
+      else if (r.rb) { r.f = 0; delete r.lk; }
+    }
+    return old;
+  }
+
   private floorLabel(n = this.inside?.floor ?? 0) {
+    if (this.inForge) return `Hall ${n + 1}`;
     return this.inside?.plan.theme === 'tower' ? `F${n + 1}` : `B${n + 1}`;
   }
 
   private bossName() {
     const s = this.inside!, c = s.plan.castle;
     if (s.plan.theme === 'haunted' && c) return `The Fallen ${c.title} ${c.ruler}`;
-    if (s.plan.id === STARFORGE_ID) return STARFORGE_BOSS;
+    if (s.plan.id === STARFORGE_ID) return this.progress().rd !== undefined && !this.progress().rb ? `Echo of ${STARFORGE_BOSS}` : STARFORGE_BOSS;
     const info = REGIONS[familyOf(this.planet.regions[s.plan.region]?.palette ?? 0)];
     return `${foeName(info.boss)} of ${s.plan.name.replace(/^The /, 'the ')}`;
   }
 
   private bossLook(kind: 'mini' | 'boss'): MonsterLook {
-    const s = this.inside!, info = REGIONS[familyOf(this.planet.regions[s.plan.region]?.palette ?? 0)];
+    const s = this.inside!, pal = this.insideLand(), info = REGIONS[pal];
     const h = hashId(s.plan.id);
+    if (kind === 'boss' && this.inForge) return { archetype: info.boss, hue: 8, size: 3, seed: h };
     if (kind === 'boss') return { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: h };
     // [t416u] a dungeon's captains are locals of its land
-    const m = memberOf(familyOf(this.planet.regions[s.plan.region]?.palette ?? 0), h, h ^ s.floor);
+    const m = memberOf(pal, h ^ (this.inForge ? Math.imul(s.floor, 0x9e3779b1) : 0), h ^ s.floor);
     return m ? { ...m.look, size: 2 } : { archetype: info.roster[0], hue: info.hue[0], size: 2, seed: h ^ s.floor };
   }
 
   /** Encounter level inside (economy.dungeonLevel): threat x1.07 per floor; mini/boss at the entrance's threat. */
   private interiorLevel(kind: 'normal' | 'mini' | 'boss' = 'normal') {
     const s = this.inside!;
-    return dungeonLevel(s.plan.level, partyPower(this.game), s.floor, kind);
+    return dungeonLevel(s.plan.level, partyPower(this.game), this.depth(), kind);
   }
 
   /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
@@ -8238,16 +8278,17 @@ export class World {
   /**
    * Todd 2026-12-16: standing in a town, port or castle on the overworld (just arrived, or just walked
    * out with Leave), a clear way back inside: main.ts shows "Enter <name>" above the tabs while this is set.
+   * At the gate of a dungeon not cleared yet, and of the Starforge always, the same (Todd 2026-12-28).
    */
   get door(): { id: string; name: string } | null {
-    const q = this.townHere;
+    const q = this.townHere ?? this.gateHere;
     if (!q || this.inside || this.battle || this.travel || this.defeat || this.flight || this.boat || this.vscene || this.opening || this.resting) return null;
     return this.hasInterior(q.id) ? { id: q.id, name: q.name } : null;
   }
 
   /** The Enter button: walk in now (no wait for the next visit). */
   enterDoor(): boolean {
-    const q = this.door && this.townHere;
+    const q = this.door && (this.townHere ?? this.gateHere);
     if (!q || !this.enterInterior(q)) return false;
     this.lastTownVisit = this.clock;
     return true;
@@ -8356,9 +8397,11 @@ export class World {
     if (arm) plan.armory = arm.tier;
     const first = !w.interiors?.[q.id];
     const prog = interiorProgress(w, q.id);
-    // A cleared dungeon is entered again only for a quest step (the contact waits on the first floor).
-    if (plan.kind === 'dungeon' && prog.b && !calls.length) return false;
-    const only = plan.kind === 'dungeon' && !!prog.b;
+    // A cleared dungeon is entered again only for a quest step (the contact waits on the first floor); the Starforge always.
+    const forge = q.id === STARFORGE_ID;
+    if (plan.kind === 'dungeon' && prog.b && !calls.length && !forge) return false;
+    const only = plan.kind === 'dungeon' && !!prog.b && !forge;
+    if (forge && this.forgeAgain(prog, resume)) floor = 0;
     const entry = { p: w.p, f: w.f };
     if (!resume) this.snapshot();
     this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null; this.wildOf?.clear();
@@ -8413,7 +8456,7 @@ export class World {
       } else {
         this.events.emit('dungeon_entered', { id: q.id, name: q.name, regionId: q.region, theme: plan.theme, floors: plan.floors, floor: this.inside.floor });
         track('dungeon_enter', { theme: plan.theme, floors: plan.floors, floor: this.inside.floor });
-        this.signals.toast({ title: `Entering ${q.name}`, detail: `${THEMES[plan.theme].label} · ${plan.floors} floors · Lv ${displayLevel(this.interiorLevel())}`, tone: 'boss' });
+        this.signals.toast({ title: `Entering ${q.name}`, detail: `${THEMES[plan.theme].label} · ${plan.floors} ${forge ? 'halls' : 'floors'} · Lv ${displayLevel(this.interiorLevel())}`, tone: 'boss' });
       }
     }
     this.namedPlace = '';
@@ -8449,7 +8492,7 @@ export class World {
     s.x = st.x; s.y = st.y; s.cell = { ...st };
     s.route = []; s.goal = null;
     s.squad = s.plan.kind === 'dungeon' ? new Squad(s.map, st, hash(g.seed, hashId(s.plan.id), n * 13 + 1), hash(g.seed, hashId(s.plan.id), n)) : null;
-    s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
+    s.stepIn = (this.inForge ? FORGE_STEPS : 14) + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
     s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
     // Towns and castles: the party splits up (design §2.11), seeded per visit (the minute it started).
     s.regroup = null;
@@ -8615,7 +8658,7 @@ export class World {
       s.goal = this.nextGoal();
       if (!s.goal) { this.claimInside(); this.leaveInterior(); return; }
       s.goalT = 0;
-      if (s.squad) { s.route = []; s.squad.setGoal(s.map, s.goal.at, s.goal.kind === 'chest' || s.goal.kind === 'boss' || s.goal.kind === 'stop' ? 1 : 0); }
+      if (s.squad) { s.route = []; s.squad.setGoal(s.map, s.goal.at, s.goal.kind === 'chest' || s.goal.kind === 'boss' || s.goal.kind === 'stop' || s.goal.kind === 'sight' ? 1 : 0); }
       else s.route = this.routeTo(s.goal);
     }
     if (s.squad) { this.stepSquad(s, s.squad, s.goal, dt); return; }
@@ -8646,7 +8689,7 @@ export class World {
     const left = s.squad ? s.squad.distOf(s.map, s.squad.lead(s.map)) : s.route.length;
     if (s.plan.kind !== 'dungeon' || s.goal?.kind === 'boss' && left < 3) return;
     if (--s.stepIn <= 0) {
-      s.stepIn = 14 + hash(this.game.seed, this.spawnCount, 17) % 9;
+      s.stepIn = (this.inForge ? FORGE_STEPS : 14) + hash(this.game.seed, this.spawnCount, 17) % 9;
       this.interiorFight('fight');
     }
   }
@@ -8670,7 +8713,7 @@ export class World {
       const h = sq.w[hit];
       s.x = h.x; s.y = h.y; s.cell = { x: Math.round(h.x), y: Math.round(h.y) };
       this.arrive(goal);
-    } else if (s.goalT > 40) {
+    } else if (s.goalT > (this.inForge ? 150 : 40)) {
       // Failsafe: a squad wedged somewhere regroups at the goal.
       sq.reset(s.map, goal.at);
       s.goal = null;
@@ -8753,10 +8796,15 @@ export class World {
       const d = pathTo(m, s.cell, c).length;
       if (d && d < bd) { bd = d; best = { kind: 'chest', at: c, index: i }; }
     });
+    m.sights?.forEach((o, i) => {
+      if ((prog.lk?.[s.floor] ?? 0) & 1 << i) return;
+      const d = pathTo(m, s.cell, o.at).length;
+      if (d && d < bd) { bd = d; best = { kind: 'sight', at: o.at, index: i }; }
+    });
     if (best) return best;
-    if (m.miniBoss && !prog.m) return { kind: 'mini', at: m.miniBoss };
+    if (m.miniBoss && !this.captainDown()) return { kind: 'mini', at: m.miniBoss };
     if (m.down) return { kind: 'down', at: m.down };
-    if (m.boss && !prog.b) return { kind: 'boss', at: m.boss };
+    if (m.boss && !this.bossDown()) return { kind: 'boss', at: m.boss };
     if (m.portal) return { kind: 'portal', at: m.portal };
     return null;
   }
@@ -8784,6 +8832,15 @@ export class World {
         prog.c[s.floor] = (prog.c[s.floor] ?? 0) | 1 << goal.index!;
         s.goal = null;
         this.interiorChest();
+        this.claimInside();
+        break;
+      }
+      case 'sight': {
+        const prog = this.progress(), lk = prog.lk ??= [], o = s.map.sights![goal.index!];
+        while (lk.length <= s.floor) lk.push(0);
+        lk[s.floor] |= 1 << goal.index!;
+        s.goal = null; s.wait = SIGHT_SECS; s.advance = false;
+        s.bubble = { at: o.at, lines: wrap(prog.b && o.after || o.text, 27, 6), t: SIGHT_SECS };
         this.claimInside();
         break;
       }
@@ -9585,7 +9642,7 @@ export class World {
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
     if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
-      const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * 0.8 * (1 + 0.25 * s.floor)));
+      const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * 0.8 * (1 + 0.25 * this.depth())));
       earnGold(g, gold, 'dungeon_chest');
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null }, gold);
       this.gemChest();
@@ -9613,7 +9670,7 @@ export class World {
 
   private interiorFight(kind: 'fight' | 'mini' | 'boss') {
     const s = this.inside!, g = this.game;
-    const pal = familyOf(this.planet.regions[s.plan.region]?.palette ?? 0), info = REGIONS[pal];
+    const pal = this.insideLand(), info = REGIONS[pal];
     if (kind === 'fight') {
       const roll = hash(g.seed, this.spawnCount++, 71);
       // [t416u] dungeon fights are the land's own locals
@@ -9625,7 +9682,7 @@ export class World {
       });
     } else if (kind === 'mini') {
       const look = this.bossLook('mini');
-      const cap = `${speciesById(look.species)?.name ?? foeName(look.archetype)} Captain`;
+      const cap = s.map.captain ?? `${speciesById(look.species)?.name ?? foeName(look.archetype)} Captain`;
       this.startBattle({ p: this.pos, look, name: cap, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
       this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${cap} · ${this.floorLabel()}`, tone: 'boss' });
     } else {
@@ -9651,13 +9708,15 @@ export class World {
   private interiorWon(b: Battle, lvl: number) {
     const s = this.inside!, g = this.game, prog = this.progress();
     if (b.foe.interior === 'mini') {
-      prog.m = 1;
+      if (this.inForge) prog.mf = (prog.mf ?? 0) | 1 << s.floor; else prog.m = 1;
       const gold = liveGold(g, chestGold(g, 1.2)), xp = Math.round(xpMinutes(g, XP_MINUTES.miniBoss) * xpGap(g, lvl));
       earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon', livingOf(g));
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0.15, x: 0, y: 9 });
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {
-      prog.b = Date.now();
+      const echo = this.inForge && !!prog.b;
+      if (!echo) prog.b = Date.now();
+      if (this.inForge) { prog.rd = DAY(); prog.rb = 1; }
       s.atBoss = false; s.goal = null;
       this.signals.music('overworld');
       const gold = liveGold(g, bossGold(g)), xp = Math.round(xpMinutes(g, XP_MINUTES.dungeonBoss) * xpGap(g, lvl));
@@ -9670,7 +9729,8 @@ export class World {
       this.events.emit('dungeon_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region, theme: s.plan.theme, floors: s.plan.floors });
       if (s.poi.kind === 'wreck') this.events.emit('wreck_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region });
       track('dungeon_clear', { theme: s.plan.theme, floors: s.plan.floors });
-      this.signals.toast({ title: `${s.plan.name} cleared!`, detail: `+${format(xp)} XP, +${format(gold)} gold and the boss's treasure. The portal leads out.`, tone: 'region' });
+      if (echo) this.signals.toast({ title: 'The echo fades', detail: `+${format(xp)} XP, +${format(gold)} gold and treasure. The forge stirs again tomorrow.`, tone: 'region' });
+      else this.signals.toast({ title: `${s.plan.name} cleared!`, detail: `+${format(xp)} XP, +${format(gold)} gold and the boss's treasure. The portal leads out.`, tone: 'region' });
     }
   }
 
@@ -10168,8 +10228,8 @@ export class World {
         }
       });
     });
-    if (m.miniBoss && !prog.m && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
-    if (m.boss && !prog.b && !this.battle) { const c = m.boss, look = this.bossLook('boss'); at(c.x, c.y, 0.3, () => foe(ctx, look, this.clock, false)); }
+    if (m.miniBoss && !this.captainDown() && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
+    if (m.boss && !this.bossDown() && !this.battle) { const c = m.boss, look = this.bossLook('boss'); at(c.x, c.y, m.sights ? 0.6 : 0.3, () => foe(ctx, look, this.clock, false)); }
     if (m.hall && !this.battle) {
       // A lamp lit in every room looked round, and a bobbing "!" over what claims the place.
       m.hall.rooms.forEach((o, i) => { const c = o.lamp; if (c && (s.hall!.done || (prog.hr ?? 0) & (1 << i))) objs.push({ y: c.y + 0.1, draw: () => drawLamp(ctx, ox + c.x * TILE, oy + c.y * TILE, this.clock) }); });
@@ -10506,6 +10566,7 @@ export class World {
       const tt = this.townRec().tt ?? 0;
       sub = tt > 0 ? `Castle · ${castleTitle(tt, s.plan.name)}` : `Castle · the ${s.plan.castle?.title ?? 'royal'}'s court`;
     }
+    else if (m.name) sub = `${m.name} · ${s.floor + 1}/${s.plan.floors}`;
     else sub = `${this.floorLabel()} · floor ${s.floor + 1}/${s.plan.floors}`;
     say(fit(sub, L.x - B.x - 10, 7), B.x + 6, B.y + 21, subColor, 7);
     // The pointer: a little white hand nudging toward Leave.

@@ -19,7 +19,7 @@ export const ROAD_PACE = 2.1;
 export const SEA_SPEED = 1.6;
 /** Monster level climbs by distance only: gen.ts ringLevel (Lv 1 at home to Lv 60 at the antipode, one formula for the map's threat and the monsters). */
 /**
- * The Starforge's entrance threat (the final dungeon), fixed so its five floors and The Hollow Heart
+ * The Starforge's entrance threat (the final dungeon), fixed so its nine halls (as steep as five floors: world.ts depth) and The Hollow Heart
  * land on what a 30-day party has, whatever the local noise at the antipode.
  */
 export const STARFORGE_THREAT = 8.9;
