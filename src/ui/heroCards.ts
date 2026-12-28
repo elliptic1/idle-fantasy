@@ -8,6 +8,7 @@
 // tapping the card. Pure (no DOM): tests check the content; main.ts renders it.
 import { format, heroNames, levelCap, levelCost, type Game } from '../economy';
 import { jobTitle, nextAbility } from '../jobs/progression';
+import { isPromoted } from '../jobs/state';
 import { vitalsOf } from '../vitals';
 import { heroStats, type StatKey } from './heroStats';
 import type { IconName } from './icons';
@@ -39,8 +40,9 @@ export interface HeroCardModel {
   name: string;
   job: string;
   level: number;
-  /** The next job ability ("Lv 10" / "Brace"), or null when the job has taught everything. */
+  /** The next job ability ("Lv 10" / "Brace"), or null when the current form has taught everything. */
   next: { lv: string; name: string; label: string } | null;
+  classChangePending: boolean;
   hp: { now: number; max: number; frac: number };
   /** Knocked out (vitals.ts): the card is greyed with a KO badge until the hero is revived. */
   ko: boolean;
@@ -65,6 +67,7 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
   return {
     i, name, job, level: h.level,
     next: nx ? { lv: `Lv ${nx.lv}`, name: nx.name, label: `Next ability: ${nx.name} at level ${nx.lv}` } : null,
+    classChangePending: !isPromoted(g, i),
     hp: { now: Math.round(hpMax * frac), max: hpMax, frac }, ko,
     stats,
     xp: heroXp(g, i),

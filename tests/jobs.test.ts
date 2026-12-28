@@ -442,12 +442,12 @@ test('class change data: every job has a grown-up form with new abilities its AI
     assert.ok(j.adv && j.adv.name && j.adv.name !== j.name, `${j.id} has an advanced name`);
     assert.ok(!names.has(j.adv.name), `unique advanced name ${j.adv.name}`);
     names.add(j.adv.name);
-    assert.ok(j.adv.abilities.length >= 2 && j.adv.abilities.length <= 3, `${j.id} advanced abilities`);
+    assert.ok(j.adv.abilities.length >= 6 && j.adv.abilities.length <= 7, `${j.id} advanced abilities`);
     for (const a of j.adv.abilities) {
       assert.ok(!ids.has(a.id), `unique ability id ${a.id}`);
       ids.add(a.id);
       assert.ok(j.ai.includes(a.kind), `${j.id}: AI uses ${a.kind} (${a.id})`);
-      assert.ok(a.tier >= 1 && a.tier <= 5 && a.lv >= 25 && a.lv <= E.MAX_HERO_LEVEL && a.power > 0 && a.cd >= 1, a.id);
+      assert.ok(((a.tier >= 1 && a.tier <= 5) || (a.tier >= 9 && a.tier <= 12)) && a.lv >= 25 && a.lv <= E.MAX_HERO_LEVEL && a.power > 0 && a.cd >= 1, a.id);
     }
   }
   // FF1-spirit mapping for the classic six
@@ -563,7 +563,7 @@ test('strict kits: only magic jobs know spells; physical jobs get weapon skills 
   const pal = JOBS[id('paladin')];
   assert.equal(pal.abilities.filter(isSpell).length, 0, 'Paladin: no spells before the class change');
   const palSpells = pal.adv.abilities.filter(isSpell);
-  assert.ok(palSpells.length >= 1 && palSpells.length <= 2, 'Lightbringer: a couple of spells');
+  assert.ok(palSpells.length > 0, 'Lightbringer learns spells after promotion');
   assert.ok(palSpells.every(a => a.school === 'white' && (a.kind === 'heal' || a.element === 'holy')), 'Lightbringer: holy / heal only');
   const dk = JOBS[id('darkknight')];
   assert.equal([...dk.abilities, ...dk.adv.abilities].filter(isSpell).length, 0, 'Dark Knight: no spells');

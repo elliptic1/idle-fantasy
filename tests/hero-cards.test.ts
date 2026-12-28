@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
+import { classChange } from '../src/jobs/progression';
 import { CARD_STATS, heroCardModel, heroCards } from '../src/ui/heroCards';
 
 test('one card per hero, each with name, job, level, HP and four icon stats', () => {
@@ -59,4 +60,10 @@ test('job milestones: the card shows the next job ability and its level ("Lv 5: 
   assert.deepEqual(heroCardModel(g, 0).next && heroCardModel(g, 0).next!.lv, 'Lv 20', 'Brace (Lv 10) is learned at 12');
   g.renown = 10; g.heroes[0].level = 60;
   assert.equal(heroCardModel(g, 0).next, null, 'every base ability by Lv 30 (class-change ones need the class change)');
+  assert.equal(heroCardModel(g, 0).classChangePending, true);
+  classChange(g, true);
+  const promoted = heroCardModel(g, 0);
+  assert.equal(promoted.classChangePending, false);
+  assert.equal(promoted.next?.lv, 'Lv 65');
+  assert.equal(promoted.next?.name, 'Warforge');
 });

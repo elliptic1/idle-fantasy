@@ -81,7 +81,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
     next.setAttribute('aria-label', m.next.label);
     next.append(PixelIcon('star'), el('span', 'hc-next-v', `${m.next.lv}: ${m.next.name}`));
   } else {
-    next.append(el('span', 'hc-next-k', 'All job abilities learned'));
+    next.append(el('span', 'hc-next-k', m.classChangePending ? 'More after class change' : 'All job abilities learned'));
   }
   const meters = el('div', 'hc-meters'), line = el('div', 'hc-line');
   meters.append(hp, xpMeter(m.xp, `xp-${m.i}`));

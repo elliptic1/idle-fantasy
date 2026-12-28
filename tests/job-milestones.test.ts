@@ -18,16 +18,16 @@ const fresh = () => { const g = E.newGame(0, 42); g.totalKills = 0; return g; };
 const ids = (xs: { id: string }[]) => xs.map(a => a.id);
 const levelTo = (g: E.Game, i: number, lv: number) => { g.renown = Math.max(g.renown, 10); while (g.heroes[i].level < lv) E.earnXp(g, E.levelCost(g.heroes[i].level), 'test', [i]); };
 
-test('one hero level, no cap (Todd 2026-12-11; was 65); every milestone is well below the antipode\'s Lv ~65 foes', () => {
+test('one hero level, no cap (Todd 2026-12-11; was 65); late milestones extend through Lv 70', () => {
   assert.ok(E.MAX_HERO_LEVEL >= 999, 'only an engine bound');
   const g = fresh();
   g.renown = 0;
   assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL);
   const top = Math.max(...JOBS.flatMap(j => [...j.abilities, ...j.adv.abilities].map(a => a.lv)));
-  assert.equal(top, 45, 'the last job ability comes at Lv 45');
+  assert.equal(top, 70, 'the last job ability comes at Lv 70');
 });
 
-test('milestone table: base Lv 1/5/10/20/30, class change Lv 25/35/45 (25/35 for two), at most 10 levels apart, all under the cap', () => {
+test('milestone table: original unlocks stay in place and all promoted jobs progress through Lv 70', () => {
   assert.deepEqual([1, 2, 4, 6, 8].map(t => JOB_TIER_LEVEL[t]), [1, 5, 10, 20, 30]);
   assert.deepEqual(ADV_LEVELS[3], [25, 35, 45]);
   assert.deepEqual(ADV_LEVELS[2], [25, 35]);
@@ -36,7 +36,11 @@ test('milestone table: base Lv 1/5/10/20/30, class change Lv 25/35/45 (25/35 for
     for (const a of j.adv.abilities) {
       assert.ok(a.lv >= CLASS_CHANGE.heroLevel, 'class-change abilities come after the class change level');
     }
-    assert.deepEqual(j.adv.abilities.map(a => a.lv), ADV_LEVELS[j.adv.abilities.length], `${j.id} class-change levels`);
+    const original = j.adv.abilities.slice(0, -4);
+    const late = j.adv.abilities.slice(-4);
+    assert.deepEqual(original.map(a => a.lv), ADV_LEVELS[original.length], `${j.id} original class-change levels`);
+    assert.deepEqual(late.map(a => a.lv), [original.length === 3 ? 50 : 45, 55, 65, 70], `${j.id} late class-change levels`);
+    assert.ok(late.every(a => a.tier > 8), `${j.id} late abilities must stay out of v1 migration`);
     const lvs = [...new Set([...j.abilities, ...j.adv.abilities].map(a => a.lv))].sort((x, y) => x - y);
     assert.equal(lvs[0], 1, `${j.id} teaches something at Lv 1`);
     for (let k = 1; k < lvs.length; k++) assert.ok(lvs[k] - lvs[k - 1] <= 10, `${j.id}: ${lvs[k - 1]} -> ${lvs[k]} is at most 10 levels`);
@@ -69,7 +73,7 @@ test('the Heroes / Job screens list upcoming unlocks by level ("Lv 10: Brace")',
   assert.deepEqual(ids(learnedAbilities(g, 0, monk)), ['twin_fist', 'inner_calm']);
   assert.deepEqual(upcomingAbilities(g, 0, monk).map(milestoneText), ['Lv 10: Rising Palm', 'Lv 20: Hundred Blows']);
   const ladder = abilityLadder(g, 0);
-  assert.deepEqual(ladder.map(x => [x.ability.lv, x.have, x.adv]), [[1, true, false], [5, true, false], [10, false, false], [20, false, false], [25, false, true], [30, false, false], [35, false, true]]);
+  assert.deepEqual(ladder.map(x => [x.ability.lv, x.have, x.adv]), [[1, true, false], [5, true, false], [10, false, false], [20, false, false], [25, false, true], [30, false, false], [35, false, true], [45, false, true], [55, false, true], [65, false, true], [70, false, true]]);
 });
 
 test('job switching: the new job\'s abilities up to the hero\'s level come at once; nothing earned is lost', () => {
@@ -110,6 +114,23 @@ test('class change: grown-up abilities from Lv 25 on, only once promoted; switch
   levelTo(g, 0, 45);
   assert.ok(changeJob(g, 0, 'whitemage').ok);
   assert.deepEqual(ids(learnedAbilities(g, 0).filter(a => jobOf(JOB_INDEX.whitemage).adv.abilities.includes(a))), ['full_mend', 'rebirth', 'holy_lance']);
+});
+
+test('an existing promoted save learns reached late milestones and has a next ability', () => {
+  const old = fresh();
+  old.heroes[0].level = 64;
+  classChange(old, true);
+  const previous = jobsState(old).earned[0].filter(id =>
+    jobOf(0).abilities.some(a => a.id === id) || jobOf(0).adv.abilities.some(a => a.id === id && a.tier <= 5));
+  jobsState(old).earned[0] = previous;
+
+  const loaded = E.readSave(JSON.stringify(old), 0);
+  assert.deepEqual(ids(learnedAbilities(loaded, 0)), [...previous, 'iron_crescent', 'faultline_cleave']);
+  assert.equal(nextAbility(loaded, 0)?.name, 'Warforge');
+  levelTo(loaded, 0, 65);
+  assert.deepEqual(ids(afterLevelUp(loaded, 0)), ['warforge']);
+  assert.deepEqual(afterLevelUp(loaded, 0), []);
+  assert.equal(nextAbility(loaded, 0)?.name, 'Red Horizon');
 });
 
 // ---- save migration (jobs state v1 -> v2) ----------------------------------------------------------
@@ -159,10 +180,11 @@ test('migration v1 -> v2: every ability already earned is kept, levels untouched
 });
 
 test('migration v1 -> v2: a promoted hero keeps its class-change abilities; corrupt levels are ignored', () => {
-  const g = v1Save([{ warrior: 5 }, { thief: 99 }, 'x' as any, { nope: 3 } as any], [26, 26, 26, 26], [true, true, true, true]);
+  const g = v1Save([{ warrior: 8 }, { thief: 99 }, 'x' as any, { nope: 3 } as any], [26, 26, 26, 26], [true, true, true, true]);
   const st = sanitizeJobsState(g.modules!.jobs, g);
   const adv = jobOf(0).adv.abilities;
-  assert.ok(st.earned[0].includes(adv[0].id) && st.earned[0].includes(adv[1].id), 'Champion JL 5 abilities kept');
+  assert.ok(st.earned[0].includes(adv[0].id) && st.earned[0].includes(adv[1].id), 'Champion’s original class-change abilities kept');
+  assert.ok(adv.slice(-4).every(a => !st.earned[0].includes(a.id)), 'legacy mastery cannot grant late abilities early');
   assert.ok(!st.earned[1].includes('blade_storm'), 'out-of-range job level is ignored');
   assert.deepEqual(Object.keys(st.best[3]), ['blackmage']);
 });

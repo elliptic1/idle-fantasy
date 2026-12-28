@@ -24,9 +24,9 @@ export interface Ability {
   name: string;
   kind: AbilityKind;
   school: School;
-  /** Milestone tier inside its job (1-8 for base abilities, 1/3/5 for class-change ones). */
+  /** Milestone tier inside its job (1–8 for base abilities, 1/3/5 for original class-change abilities, 9–12 for late ones). */
   tier: number;
-  /** Hero level that teaches it (from the tier: JOB_TIER_LEVEL / ADV_TIER_LEVEL). */
+  /** Hero level that teaches it (from JOB_TIER_LEVEL or the class-change ladder). */
   lv: number;
   /** Damage multiplier, heal fraction or buff strength (kind-specific; see battle.ts). */
   power: number;
@@ -124,8 +124,9 @@ const DEFAULT_SCHOOL: Partial<Record<AbilityKind, School>> = {
 /**
  * Job milestones (Todd, 2026-12-10: "Just keep level up and the job happens at certain levels"):
  * there are no job levels any more. A job's abilities come at fixed HERO levels, about every 5-10
- * levels up to the cap. Base tiers 1/2/4/6/8 -> Lv 1/5/10/20/30; class-change abilities (the class
- * change itself needs every hero at Lv 25) at Lv 25/35/45 for a form with three, 25/35 for two.
+ * levels in the early game. Base tiers 1/2/4/6/8 -> Lv 1/5/10/20/30; class-change abilities (the class
+ * change itself needs every hero at Lv 25) start at Lv 25/35, with a third at Lv 45 for some jobs.
+ * Late class-change abilities extend every ladder to Lv 70.
  */
 export const JOB_TIER_LEVEL: Readonly<Record<number, number>> = { 1: 1, 2: 5, 3: 8, 4: 10, 5: 15, 6: 20, 7: 25, 8: 30 };
 /** Class-change ability levels by how many the grown-up form has. */
@@ -450,8 +451,7 @@ const DEFS: Record<JobId, Def> = {
 };
 
 // ---- class change (FF1-style "growing up"; docs/jobs-design.md §12) ------------------------
-// Advanced abilities are learned at hero levels 25/35/45 (or 25/35; ADV_LEVELS) once the hero is promoted. Their kinds are
-// always ones the base job's AI already uses. Warrior's FF1 "Knight" and Thief's "Ninja" are base
+// Advanced abilities use kinds the base job's AI already uses. Warrior's FF1 "Knight" and Thief's "Ninja" are base
 // jobs here, so their grown-up forms are the Champion and the Nightblade.
 const v = (id: string, name: string, kind: AbilityKind, tier: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}) =>
   a(id, name, kind, tier, power, cd, desc, extra);
@@ -479,6 +479,136 @@ const ADVANCED: Record<JobId, { name: string; abilities: Ability[] }> = {
   sage: { name: 'Archsage', abilities: [v('full_revival', 'Full Revival', 'raise', 1, 1.0, 3, 'Raises a fallen ally fully.'), v('primal_word', 'Primal Word', 'magic', 5, 4.2, 5, 'The first word ever spoken.', { element: 'holy' })] },
 };
 
+// Tiers above the original eight keep late abilities out of v1 job-level migration.
+const LATE_ADVANCED: Record<JobId, [Ability, Ability, Ability, Ability]> = {
+  warrior: [
+    v('iron_crescent', 'Iron Crescent', 'strike', 9, 2, 4, 'Two wide cuts sweep across the foe.', { hits: 2, element: 'slash' }),
+    v('faultline_cleave', 'Faultline Cleave', 'strike', 10, 4.3, 5, 'A downward cleave splits the ground.', { element: 'earth' }),
+    v('warforge', 'Warforge', 'strike', 11, 1.5, 5, 'Three heavy blows back the foe down.', { hits: 3 }),
+    v('red_horizon', 'Red Horizon', 'strike', 12, 4.9, 6, 'A full-force cut traces a red arc.', { element: 'slash' }),
+  ],
+  knight: [
+    v('gatebreaker_joust', 'Gatebreaker Joust', 'strike', 9, 3.5, 4, 'A running thrust drives the foe back.'),
+    v('granite_lance', 'Granite Lance', 'strike', 10, 3.8, 5, 'A grounded stance lends weight to the lance.', { element: 'earth' }),
+    v('twin_standard', 'Twin Standard', 'strike', 11, 2.1, 5, 'Two lance thrusts strike in quick succession.', { hits: 2 }),
+    v('keepfall', 'Keepfall', 'strike', 12, 4.6, 6, 'A full charge brings the lance down like a falling gate.'),
+  ],
+  thief: [
+    v('velvet_cut', 'Velvet Cut', 'strike', 9, 1.9, 4, 'Two silent dagger cuts.', { hits: 2 }),
+    v('smoke_knives', 'Smoke Knives', 'strike', 10, 1.1, 5, 'Four knives fly from the smoke.', { hits: 4, element: 'slash' }),
+    v('crown_lift', 'Crown Lift', 'steal', 11, 3.5, 1, 'Lifts an extra-rich haul from a foe that still carries loot.'),
+    v('midnight_feint', 'Midnight Feint', 'strike', 12, 4.7, 5, 'A false retreat opens the way for a deep cut.'),
+  ],
+  blackmage: [
+    v('obsidian_shards', 'Obsidian Shards', 'magic', 9, 3.8, 4, 'Volcanic glass erupts from the ground.', { element: 'earth' }),
+    v('rime_prison', 'Rime Prison', 'magic', 10, 4.1, 5, 'Jagged ice closes in around the foe.', { element: 'ice' }),
+    v('cinder_crown', 'Cinder Crown', 'magic', 11, 4.4, 5, 'A ring of fire collapses inward.', { element: 'fire' }),
+    v('violet_thunder', 'Violet Thunder', 'magic', 12, 4.7, 6, 'A violet bolt splits a dark cloud.', { element: 'storm' }),
+  ],
+  whitemage: [
+    v('morning_veil', 'Morning Veil', 'healAll', 9, 0.42, 5, 'A veil of dawn light restores the party.'),
+    v('sanctuary_ray', 'Sanctuary Ray', 'magic', 10, 3.8, 5, 'A bright ray cuts through the foe.', { element: 'holy' }),
+    v('mercy_bloom', 'Mercy Bloom', 'healAll', 11, 0.5, 5, 'A bloom of light restores wounded allies.'),
+    v('daybreak_spire', 'Daybreak Spire', 'magic', 12, 4.3, 6, 'A spire of sunlight rises beneath the foe.', { element: 'holy' }),
+  ],
+  monk: [
+    v('stone_pulse', 'Stone Pulse', 'strike', 9, 3.7, 4, 'A palm strike sends a jolt through the ground.', { element: 'earth' }),
+    v('still_lake', 'Still Lake', 'chakra', 10, 0.6, 5, 'Steady breathing restores the monk’s strength.'),
+    v('comet_fists', 'Comet Fists', 'strike', 11, 1.4, 4, 'Three punches land in a blur.', { hits: 3 }),
+    v('bellbreaker', 'Bellbreaker', 'strike', 12, 4.8, 6, 'A single fist lands like a ringing bell.', { element: 'earth' }),
+  ],
+  redmage: [
+    v('scarlet_cross', 'Scarlet Cross', 'strike', 9, 1.8, 4, 'Two rapier cuts cross at the point.', { hits: 2, element: 'slash' }),
+    v('ash_needle', 'Ash Needle', 'magic', 10, 1.9, 2, 'A needle of flame pierces the air.', { element: 'fire' }),
+    v('garnet_salute', 'Garnet Salute', 'strike', 11, 4.1, 5, 'A flourish hides a sudden rapier thrust.'),
+    v('rose_of_steel', 'Rose of Steel', 'strike', 12, 1.6, 5, 'Three quick thrusts trace a rose.', { hits: 3 }),
+  ],
+  paladin: [
+    v('sunshield_bash', 'Sunshield Bash', 'strike', 9, 3.6, 4, 'A rising shield blow shakes the foe.', { element: 'earth' }),
+    v('pilgrims_grace', 'Pilgrim’s Grace', 'heal', 10, 0.48, 3, 'A quiet blessing restores a wounded ally.'),
+    v('gilded_oath', 'Gilded Oath', 'magic', 11, 3.0, 3, 'A flash of gold strikes the foe.', { element: 'holy' }),
+    v('watchtower_fall', 'Watchtower Fall', 'strike', 12, 4.7, 6, 'The paladin brings sword and shield down together.'),
+  ],
+  ranger: [
+    v('crosswind_shot', 'Crosswind Shot', 'strike', 9, 4.2, 4, 'An arrow curves in on the wind.', { element: 'slash' }),
+    v('thorn_fan', 'Thorn Fan', 'strike', 10, 1.2, 5, 'Four thorn-tipped arrows spread like a fan.', { hits: 4 }),
+    v('highland_quarrel', 'Highland Quarrel', 'strike', 11, 5.3, 5, 'A stone-tipped arrow drops from a high arc.', { element: 'earth' }),
+    v('seven_feathers', 'Seven Feathers', 'strike', 12, 0.85, 6, 'Seven arrows fly before the first one lands.', { hits: 7 }),
+  ],
+  dragoon: [
+    v('raptor_plunge', 'Raptor Plunge', 'jump', 9, 4.5, 4, 'The dragoon drops with the speed of a hunting raptor.'),
+    v('spire_skewer', 'Spire Skewer', 'strike', 10, 4.3, 4, 'A spear thrust keeps the dragoon on the ground.'),
+    v('wyrmheart', 'Wyrmheart', 'drain', 11, 3.8, 4, 'A deep spear thrust restores the dragoon’s HP.'),
+    v('falling_firmament', 'Falling Firmament', 'jump', 12, 5.3, 5, 'The dragoon vanishes high overhead before diving.'),
+  ],
+  summoner: [
+    v('call_ashmantle', 'Call Ashmantle', 'summon', 9, 6.0, 6, 'A salamander rolls cinders across the field.', { element: 'fire' }),
+    v('call_hollowlynx', 'Call Hollowlynx', 'summon', 10, 6.5, 6, 'A lynx leaps out of its own shadow.', { element: 'shadow' }),
+    v('call_copperbeak', 'Call Copperbeak', 'summon', 11, 6.8, 7, 'A copper-feathered bird calls down a bolt.', { element: 'storm' }),
+    v('call_mountainback', 'Call Mountainback', 'summon', 12, 7.2, 8, 'A great tortoise shakes the ground with its step.', { element: 'earth' }),
+  ],
+  bard: [
+    v('iron_chord', 'Iron Chord', 'strike', 9, 3.4, 4, 'A low chord strikes like a hammer.', { school: 'song', element: 'earth' }),
+    v('hearth_refrain', 'Hearth Refrain', 'healAll', 10, 0.32, 4, 'A familiar refrain restores the party’s HP.', { school: 'song' }),
+    v('razor_cadence', 'Razor Cadence', 'strike', 11, 2.0, 5, 'Two sharp notes cut the foe.', { school: 'song', hits: 2, element: 'slash' }),
+    v('thunder_verse', 'Thunder Verse', 'strike', 12, 4.6, 5, 'A crashing chord rolls out over the field.', { school: 'song', element: 'earth' }),
+  ],
+  ninja: [
+    v('needlerain', 'Needlerain', 'strike', 9, 1.1, 4, 'Four needles fan out from one hand.', { hits: 4 }),
+    v('split_shadow', 'Split Shadow', 'strike', 10, 2.1, 4, 'A pair of cuts from the shadows converge on the foe.', { hits: 2 }),
+    v('silent_comet', 'Silent Comet', 'strike', 11, 4.7, 5, 'A heavy throwing blade cuts through the air.', { element: 'slash' }),
+    v('black_silk', 'Black Silk', 'strike', 12, 1.3, 5, 'Four cuts land with barely a sound.', { hits: 4 }),
+  ],
+  samurai: [
+    v('rain_draw', 'Rain Draw', 'strike', 9, 4.2, 4, 'The blade clears the sheath in one fluid cut.', { element: 'slash' }),
+    v('reed_cutter', 'Reed Cutter', 'strike', 10, 2.5, 4, 'Two flat cuts pass like wind through reeds.', { hits: 2 }),
+    v('jade_arc', 'Jade Arc', 'strike', 11, 5.4, 5, 'A rising draw leaves a jade-colored arc.'),
+    v('horizon_draw', 'Horizon Draw', 'strike', 12, 5.8, 6, 'A low, sweeping draw cuts across the foe.', { element: 'slash' }),
+  ],
+  darkknight: [
+    v('grave_tithe', 'Grave Tithe', 'drain', 9, 3.5, 4, 'A dark cut draws life back into the knight.', { element: 'shadow', school: 'dark' }),
+    v('ashen_debt', 'Ashen Debt', 'sacrifice', 10, 4.6, 5, 'The knight spends HP to feed a heavy sword blow.'),
+    v('dusk_harvest', 'Dusk Harvest', 'drain', 11, 4.0, 5, 'A sweeping cut steals the foe’s life.', { element: 'shadow', school: 'dark' }),
+    v('eclipse_brand', 'Eclipse Brand', 'sacrifice', 12, 5.2, 6, 'The knight gives up HP for a crushing dark blow.', { element: 'shadow' }),
+  ],
+  timemage: [
+    v('rift_clock', 'Rift Clock', 'magic', 9, 4.0, 4, 'A crack in time releases a bolt of energy.', { school: 'time', element: 'storm' }),
+    v('still_epoch', 'Still Epoch', 'magic', 10, 4.3, 5, 'A moment of stillness freezes around the foe.', { school: 'time', element: 'ice' }),
+    v('orbital_crush', 'Orbital Crush', 'magic', 11, 4.6, 5, 'Gravity pulls a ring of debris into the foe.', { school: 'time', element: 'earth' }),
+    v('last_second', 'Last Second', 'magic', 12, 4.9, 6, 'Stored moments collapse in a dark burst.', { school: 'time', element: 'shadow' }),
+  ],
+  bluemage: [
+    v('drake_bellow', 'Drake Bellow', 'lore', 9, 3.8, 4, 'A drake’s roar echoes with the foe’s element.'),
+    v('moth_salve', 'Moth Salve', 'heal', 10, 0.6, 4, 'A giant moth’s shimmering dust restores an ally.', { school: 'blue' }),
+    v('glasswing_burst', 'Glasswing Burst', 'magic', 11, 4.2, 5, 'A glasswing’s brittle scales burst into shards.', { school: 'blue', element: 'ice' }),
+    v('apex_echo', 'Apex Echo', 'lore', 12, 4.6, 5, 'A predator’s cry echoes with the foe’s element.'),
+  ],
+  geomancer: [
+    v('deep_vein', 'Deep Vein', 'terrain', 9, 4.1, 4, 'Draws power from deep beneath the current terrain.'),
+    v('rainwell', 'Rainwell', 'heal', 10, 0.58, 4, 'Draws up clear water to heal an ally.', { school: 'geo' }),
+    v('sky_fault', 'Sky Fault', 'magic', 11, 4.5, 5, 'A fault in the clouds lets a bolt through.', { school: 'geo', element: 'storm' }),
+    v('landwake', 'Landwake', 'terrain', 12, 4.9, 6, 'The land underfoot surges into the foe.'),
+  ],
+  dancer: [
+    v('ribbon_storm', 'Ribbon Storm', 'dance', 9, 3.5, 4, 'A ribbon dance may heal, rally, or strike.'),
+    v('lotus_step', 'Lotus Step', 'healAll', 10, 0.4, 4, 'A slow turn restores the party’s HP.', { school: 'dance' }),
+    v('glass_heel', 'Glass Heel', 'strike', 11, 4.1, 4, 'A sharp heel strike ends a full spin.', { school: 'dance', element: 'slash' }),
+    v('comet_waltz', 'Comet Waltz', 'dance', 12, 4.6, 5, 'A bright waltz may heal, rally, or strike.'),
+  ],
+  berserker: [
+    v('boulder_split', 'Boulder Split', 'strike', 9, 4.2, 4, 'A heavy axe blow shakes the earth.', { element: 'earth' }),
+    v('red_maw', 'Red Maw', 'drain', 10, 3.6, 4, 'A savage axe strike restores the berserker’s HP.'),
+    v('axe_hail', 'Axe Hail', 'strike', 11, 1.55, 5, 'Three axe blows fall like hail.', { hits: 3 }),
+    v('mountain_sunder', 'Mountain Sunder', 'strike', 12, 5.1, 6, 'The axe comes down with a mountain’s weight.', { element: 'earth' }),
+  ],
+  sage: [
+    v('winter_script', 'Winter Script', 'magic', 9, 4.0, 4, 'A line of ancient script breaks into ice.', { element: 'ice' }),
+    v('silver_font', 'Silver Font', 'healAll', 10, 0.45, 5, 'Pale light spills out to restore the party.'),
+    v('storm_script', 'Storm Script', 'magic', 11, 4.5, 5, 'A rune releases the storm written inside it.', { element: 'storm' }),
+    v('zenith_word', 'Zenith Word', 'magic', 12, 4.9, 6, 'A spoken word calls down the noon light.', { element: 'holy' }),
+  ],
+};
+
 // ---- who may cast what (docs §13: "not everybody has everything") ----------------------------
 /** Jobs that cast spells. Everyone else uses weapon skills, ki, songs, dances or the dark sword. */
 export const MAGIC_JOB_IDS: readonly JobId[] = ['whitemage', 'blackmage', 'redmage', 'timemage', 'summoner', 'sage', 'bluemage', 'geomancer'];
@@ -495,7 +625,7 @@ const MAGIC: Partial<Record<JobId, Job['magic']>> = {
   sage: { base: ['white', 'black'], adv: ['white', 'black'], maxTier: 3 },
   bluemage: { base: ['blue'], adv: ['blue'], maxTier: 3 },
   geomancer: { base: ['geo'], adv: ['geo'], maxTier: 3 },
-  paladin: { base: [], adv: ['white'], maxTier: 2 },   // a couple of holy/heal spells, after the class change
+  paladin: { base: [], adv: ['white'], maxTier: 2 },   // only holy and healing spells, after the class change
 };
 const NO_MAGIC: Job['magic'] = { base: [], adv: [], maxTier: 1 };
 
@@ -525,14 +655,19 @@ export function spellRank(ab: Ability, heroLevel: number): 0 | 1 | 2 | 3 {
 /** 'Ember', 'Ember II', 'Ember III': a spell's name at this hero level (other abilities keep their name). */
 export const rankedName = (ab: Ability, heroLevel: number) => ab.name + ['', '', ' II', ' III'][spellRank(ab, heroLevel)];
 
-/** Class-change abilities in tier order get their hero levels from ADV_LEVELS. */
-function withAdvLevels(adv: { name: string; abilities: Ability[] }) {
-  const lv = ADV_LEVELS[adv.abilities.length] ?? ADV_LEVELS[3];
-  return { ...adv, abilities: [...adv.abilities].sort((x, y) => x.tier - y.tier).map((ab, k) => ({ ...ab, lv: lv[Math.min(k, lv.length - 1)] })) };
+/** Assign late milestones separately so extending the ladder leaves the original unlock levels intact. */
+function withAdvLevels(id: JobId) {
+  const adv = ADVANCED[id];
+  const levels = ADV_LEVELS[adv.abilities.length];
+  const original = [...adv.abilities].sort((x, y) => x.tier - y.tier)
+    .map((ab, i) => ({ ...ab, lv: levels[i] }));
+  const lateLevels = [levels.length === 3 ? 50 : 45, 55, 65, 70];
+  const late = LATE_ADVANCED[id].map((ab, i) => ({ ...ab, lv: lateLevels[i] }));
+  return { ...adv, abilities: [...original, ...late] };
 }
 export const JOBS: Job[] = JOB_IDS.map(id => {
   const d = DEFS[id];
-  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive', adv: withAdvLevels(ADVANCED[id]), magic: MAGIC[id] ?? NO_MAGIC };
+  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive', adv: withAdvLevels(id), magic: MAGIC[id] ?? NO_MAGIC };
 });
 
 /** Class change requirements (docs §12): renown and hero levels, plus the trial quest or a later renown. */
