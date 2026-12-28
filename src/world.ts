@@ -24,6 +24,7 @@ import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { altitudeAt, paletteBlend, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, LAYOUT_REV, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
+import { InteriorTrail } from './bigworld/interior-trail';
 import { drawLamp, drawLive, renderFloor, renderRoofs, renderTowers, TILE, type GateTower, type Roof } from './bigworld/interior-draw';
 import { blendOf, skinTheme, townSkin, type TownSkin } from './bigworld/town-skin';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -523,8 +524,8 @@ interface Inside {
   plan: InteriorPlan; floor: number; map: Floor; art: HTMLCanvasElement;
   /** Towns: the colours they have outside, and the light of the country they stand in. */
   skin?: TownSkin; glow?: number[]; towers?: GateTower[];
-  /** Lead hero position in tiles, the cell it last entered, the route ahead and the cells behind (followers). */
-  x: number; y: number; cell: Cell; route: Cell[]; trail: Cell[];
+  /** Lead hero position in tiles, the cell it last entered, the route ahead and the path behind it (for followers). */
+  x: number; y: number; cell: Cell; route: Cell[]; trail: InteriorTrail | null;
   goal: Goal | null; stepIn: number;
   /** Library shelves still to read at (books.ts); reading right now (the leader faces the shelf). */
   reads?: Cell[]; reading?: boolean;
@@ -8370,7 +8371,7 @@ export class World {
     this.look.drop(); this.lookTurn = false;
     this.inside = {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
-      x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
+      x: 0, y: 0, cell: at, route: [], trail: null, goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
       advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, stay: null, visitMax: TOWN_VISIT_MAX,
       roofs: null, camX: 0, camY: 0, follow: followAt(0, 0), note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
@@ -8446,7 +8447,7 @@ export class World {
     followSnap(s.follow, s.camX, s.camY);
     const st = s.map.start;
     s.x = st.x; s.y = st.y; s.cell = { ...st };
-    s.route = []; s.trail = [st, st, st, st]; s.goal = null;
+    s.route = []; s.goal = null;
     s.squad = s.plan.kind === 'dungeon' ? new Squad(s.map, st, hash(g.seed, hashId(s.plan.id), n * 13 + 1), hash(g.seed, hashId(s.plan.id), n)) : null;
     s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
     s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
@@ -8459,6 +8460,7 @@ export class World {
     // Big castles: the party keeps together and explores room by room (castle-gen.ts castleTour).
     s.mates = s.plan.kind === 'dungeon' || s.plan.kind === 'site' || castle ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
       g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
+    s.trail = s.squad || s.mates ? null : new InteriorTrail(st);
     s.life = null; this.pokedSecret = false; this.calledHome = 0;
     if (s.plan.kind === 'town' || castle) this.setupLife(s);
     if (castle) {
@@ -8623,10 +8625,15 @@ export class World {
       const dx = n.x - s.x, dy = n.y - s.y, d = Math.hypot(dx, dy);
       if (d <= step) {
         s.x = n.x; s.y = n.y; step -= d;
+        s.trail?.walk(s.x, s.y, d);
         s.route.shift();
         this.enterCell(n);
         if (this.battle || s.fade) return;
-      } else { s.x += dx / d * step; s.y += dy / d * step; step = 0; }
+      } else {
+        s.x += dx / d * step; s.y += dy / d * step;
+        s.trail?.walk(s.x, s.y, step);
+        step = 0;
+      }
       this.moving = true;
     }
     if (!s.route.length) this.arrive(s.goal);
@@ -8635,8 +8642,6 @@ export class World {
   private enterCell(c: Cell) {
     const s = this.inside!;
     s.cell = c;
-    s.trail.unshift(c);
-    s.trail.length = 4;
     this.game.distance += 1;
     const left = s.squad ? s.squad.distOf(s.map, s.squad.lead(s.map)) : s.route.length;
     if (s.plan.kind !== 'dungeon' || s.goal?.kind === 'boss' && left < 3) return;
@@ -10229,6 +10234,7 @@ export class World {
       objs.push({ y: b.y + b.h - 1 + 0.5, draw: () => ctx.drawImage(r.c, ox + r.x, oy + r.y) });
     }
     const lead = { x: s.x, y: s.y };
+    const trailParty = s.trail?.party();
     // A fight (t373u): the stage draws the battle party; the little map party is hidden until it ends.
     if (this.battle) { /* nothing: drawBattleStage draws the heroes */ }
     else if (s.mates) {
@@ -10241,7 +10247,7 @@ export class World {
       for (const mt of s.mates) this.drawMate(at, mt, heroK);
     } else if (sq) this.drawSquad(sq, objs, Z);
     else for (let i = 3; i >= 0; i--) {
-      const c = i === 0 ? lead : s.trail[i] ?? lead;
+      const c = trailParty?.[i] ?? lead;
       const f = this.townFace.update(`trail${i}`, c.x, c.y);
       at(c.x, c.y + i * 0.001, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
@@ -10258,7 +10264,7 @@ export class World {
         if (t !== T.Wall && t !== T.BWall && t !== T.Pillar && t !== T.Tree && t !== T.Hedge) continue;
         actors.push({ ...screen(x,y-.5), k:tile, rig:{ body:t===T.Tree ? 'tree':'box', width:1, height:t===T.Hedge ? .5 : 1.2 } });
       }
-      const heroes = sq?.w ?? (s.mates ? [lead,...s.mates] : [lead,...s.trail.slice(1,4)]);
+      const heroes = sq?.w ?? (s.mates ? [lead,...s.mates] : trailParty ?? [lead]);
       heroes.forEach((a,i) => { if (a) actors.push({ ...screen(a.x,a.y), k:heroK*Z, party:true,
         rig:{ body:'hero', job:g.heroes[i].job, height:34, stride:this.moving ? Math.sin(this.clock*12+i) : 0 } }); });
       for (const n of m.npcs) if (onView(n.at)) actors.push({ ...screen(n.at.x,n.at.y), k:npcK*Z, rig:{body:'hero',height:32} });
