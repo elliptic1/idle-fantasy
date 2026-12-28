@@ -75,8 +75,10 @@ export interface SpawnRule {
 /** Where and when a spawn happens. */
 export interface SpawnCtx {
   night: boolean;
-  /** The spawn point is on open water (the party is sailing). */
+  /** The spawn point is on the open ocean. */
   sea: boolean;
+  /** Inland water stays off the coastal spawn table, including at river mouths. */
+  freshwater?: boolean;
   /** Terrain kinds close to the spawn point. */
   near: Partial<Record<NearKind, boolean>>;
   /** Normalised altitude of the spawn point (0..1; 0 on water). */
@@ -99,7 +101,7 @@ export function nearKinds(c: { n: number; sea: number; lava: number; forest: num
 /** May species s appear at a spawn like c? (Its home was already chosen: this is the rule on top.) */
 export function canSpawn(s: Species, c: SpawnCtx): boolean {
   const r = s.rule;
-  if (s.home === HOME.Sea && !c.sea && !(r?.water === 'shore' && c.near.sea)) return false;
+  if (s.home === HOME.Sea && !c.sea && !(r?.water === 'shore' && c.near.sea && !c.freshwater)) return false;
   if (s.home !== HOME.Sea && c.sea) return false;
   if (!r) return true;
   if (r.time === 'night' && !c.night) return false;
@@ -113,10 +115,10 @@ const NEAR_WORDS: Record<NearKind, string> = { sea: 'by the sea', lava: 'near th
 /** Where and when to look, for the bestiary ("Only at night, near the lava."), or '' for an everyday local. */
 export function ruleHint(s: Species): string {
   const r = s.rule;
-  if (!r) return '';
-  const bits = [r.time === 'night' ? 'only at night' : r.time === 'day' ? 'only by day' : '',
-    r.water === 'shore' ? 'at sea or on the coast' : r.water === 'sea' ? 'only out at sea' : '',
-    r.near ? NEAR_WORDS[r.near] : '', r.minAlt !== undefined ? (r.minAlt >= 0.45 ? 'high on the mountains' : 'up in the mountains') : ''].filter(Boolean);
+  if (s.home === HOME.Sea && s.rank === 'boss') return 'At guardian lairs in the open sea.';
+  const water = r?.water === 'shore' ? 'in the open sea or along the coast' : s.home === HOME.Sea ? 'only in the open sea' : '';
+  const bits = [water, r?.time === 'night' ? 'only at night' : r?.time === 'day' ? 'only by day' : '',
+    r?.near ? NEAR_WORDS[r.near] : '', r?.minAlt !== undefined ? (r.minAlt >= 0.45 ? 'high on the mountains' : 'up in the mountains') : ''].filter(Boolean);
   if (!bits.length) return '';
   const t = bits.join(', ');
   return t[0].toUpperCase() + t.slice(1) + '.';

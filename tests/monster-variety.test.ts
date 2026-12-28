@@ -154,6 +154,17 @@ test('spawn rules: a land\'s monsters never leave it; sea monsters only on or by
   for (const s of VARIETY) assert.ok(met.has(s.id), `${s.name} never spawns`);
 });
 
+test('all sea species give their habitat and stay out of freshwater at a river mouth', () => {
+  const freshwater: SpawnCtx = { night: true, sea: false, freshwater: true, near: { sea: true }, alt: 0 };
+  const fauna = pickFauna({ a: 0, snow: false, wet: 0.1, marsh: 0, freshwater: true }, 1, 1, 0.5);
+  assert.equal(spawnHome(HOME.Shoals, false, false, fauna, freshwater, 0), HOME.Riverbanks);
+  for (const s of SPECIES.filter(s => s.home === HOME.Sea)) {
+    assert.equal(canSpawn(s, freshwater), false, s.name);
+    assert.match(ruleHint(s), /open sea/, s.name);
+    assert.equal(ruleHint(s).includes('coast'), s.rule?.water === 'shore', s.name);
+  }
+});
+
 test('spawn rules: canSpawn is the rule, coast spawns are shore-goers, giants come alone and big', () => {
   const ctx = (o: Partial<SpawnCtx>): SpawnCtx => ({ night: false, sea: false, near: {}, alt: 0, ...o });
   const titan = speciesById('shell-titan')!, reefjaw = speciesById('reefjaw')!, kraken = speciesById('kraken')!, brute = speciesById('magma-brute')!;

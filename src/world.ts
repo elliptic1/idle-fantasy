@@ -5047,19 +5047,21 @@ export class World {
         // Towns and castles are safe: nothing springs up inside their walls.
         if (this.withinWalls(q)) continue;
         // From the ship only the sea's own creatures: nothing on the shore ahead (Todd 2026-12-21).
-        if (this.shipAfloat && (!this.chart.water(q) || this.icebergs(q, 2).length)) continue;
+        if (this.shipAfloat && (!this.openSeaAt(q) || this.icebergs(q, 2).length)) continue;
         // Crowding around the spot and halfway back to the party (the battle lane).
         const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
         if (c < best) { best = c; p = q; }
       }
-      if (best === Infinity || this.chart.blocked(p) || (this.shipAfloat && !this.chart.water(p))) { this.nextEnemy = this.clock + 1; return; }
+      if (best === Infinity) { this.nextEnemy = this.clock + 1; return; }
       if (best > 4 && this.spawnWaits < 3) { this.spawnWaits++; this.nextEnemy = this.clock + 1.5; return; }
       this.spawnWaits = 0;
       // The roster follows the biome blend under the spawn: palette B with probability mix (design §2.8).
       const bl = this.chart.blendAt(p);
       const pal = familyOf(bl ? ((roll >>> 24) / 256 < bl.t ? bl.b : bl.a) : this.palette);   // climates: a look's monster family
       const boss = false;
-      const sea = this.chart.water(p);
+      const tile = this.chart.tileAt(p), saltwater = this.chart.saltwater(p);
+      const sea = saltwater && this.kindAt(p) === WaterKind.Ocean;
+      const freshwater = (tile === Tile.Shallows && !saltwater) || tile === Tile.Marsh || tile === Tile.River;
       // [groups] 1-6 monsters (foe-group.ts groupSize); the danger level stands in for 1.0's region.
       const lvl = g.level;
       // [fight-pace] Fewer fights, bigger ones: one more monster than the lands' usual group (not in the home lands).
@@ -5071,21 +5073,22 @@ export class World {
       // [t416u] Every wild fight is a species of the home under the spawn (monsters/species.ts): the
       // isle's mist, the sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
       const isle = !sea && inIsle(g.seed, p);
-      const fauna: FaunaPick = sea || isle || gentle ? { kind: 'biome' } : this.faunaAt(p, roll);
+      const fauna: FaunaPick = saltwater || isle || (gentle && !freshwater) ? { kind: 'biome' } : this.faunaAt(p, roll, freshwater);
       // [variety] The hour and the ground round the spawn decide which rule-bound species may come
       // (monsters/species.ts canSpawn): night or day ones, lava, forest, sand, sea and mountain ones.
       // A new party's gentle first fights keep the everyday rosters (no context).
-      const sctx = gentle ? undefined : this.spawnCtx(p, sea);
+      const sctx = gentle ? undefined : this.spawnCtx(p, sea, freshwater);
       const home = spawnHome(pal, sea, isle, fauna, sctx, (hash(g.seed, roll, 417) % 10000) / 10000);
       const wild = wildSpecies(home, fauna, gentle ? 1 : (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2, sctx);
       const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
       // A rare always comes alone; so do sea monsters with their own art (kraken, ghost whale) and the giants.
       const count = special || rare || wild.species.rule?.solo ? 1 : n;
-      if (count > 1) this.rollGroup(enemy, count, roll, home === HOME.Highlands || home === HOME.Riverbanks ? pal : home, sctx);
+      const groupHome = home === HOME.Highlands || (home === HOME.Riverbanks && !freshwater) ? pal : home;
+      if (count > 1) this.rollGroup(enemy, count, roll, groupHome, sctx);
       // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
       enemy.traits = foeTraits(g.seed, roll, archetype);
-      const wanted = questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat);
+      const wanted = questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, sea);
       enemy.pick = pickBattle(g, {
         hp: this.healGoal || badlyHurt(g) ? 0 : g.hp ?? 1, power: this.power, level: enemy.level ?? g.level, size: look.size, count: enemy.group?.length ?? 1,
         need: nextNeed(g), urgent: !!g.world!.dest, behind: farming(g.world!, this.power),
@@ -5105,8 +5108,11 @@ export class World {
       if (rare) this.heroFloats.push({ text: `A ${name}!`, color: '#ffe066', age: 0, x: 0, y: -12 });
       this.enemy = enemy;
     }
-    // A land monster never follows the party out to sea.
-    if (this.enemy && this.shipAfloat && speciesById(this.enemy.look.species)?.home !== HOME.Sea) this.dropFoe('left ashore');
+    if (this.enemy) {
+      const species = speciesById(this.enemy.look.species);
+      if (this.shipAfloat && species?.home !== HOME.Sea) this.dropFoe('left ashore');
+      else if (this.boat && this.vessel === 'canoe' && species?.home === HOME.Sea) this.dropFoe('left at sea');
+    }
     if (this.enemy) {
       const e = this.enemy;
       // [fieldtap] A rare is shy: if nobody reaches it (or taps it) in time, it hops away.
@@ -5373,7 +5379,7 @@ export class World {
   private quiet(kind: 'fight' | 'passed') {
     const g = this.game;
     this.nextEnemy = this.clock + lull(kind, {
-      roll: hash(g.seed, this.spawnCount, 27), gentle: gentleFight(g.totalKills), hunt: onHunt(g, familyOf(this.palette), this.boat),
+      roll: hash(g.seed, this.spawnCount, 27), gentle: gentleFight(g.totalKills), hunt: onHunt(g, familyOf(this.palette), this.shipAfloat),
     });
   }
 
@@ -5529,19 +5535,23 @@ export class World {
     return members;
   }
 
+  private openSeaAt(p: V3) {
+    return this.kindAt(p) === WaterKind.Ocean && this.chart.saltwater(p);
+  }
+
   /** [variety] The spawn rules' view of a spawn at p (monsters/species.ts SpawnCtx): the hour, the water, the ground round it. */
-  private spawnCtx(p: V3, sea: boolean): SpawnCtx {
+  private spawnCtx(p: V3, sea: boolean, freshwater: boolean): SpawnCtx {
     const alt = sea ? 0 : Math.max(0, this.chart.altAt(p)) / ALT_MAX;
-    return { night: isNight(this.light), sea, near: nearKinds(this.chart.terrainCounts(p, NEAR_RADIUS)), alt };
+    return { night: isNight(this.light), sea, freshwater, near: nearKinds(this.chart.terrainCounts(p, NEAR_RADIUS)), alt };
   }
 
   /** Altitude/water species for a spawn at p, or { kind: 'biome' } for the regional roster. */
-  private faunaAt(p: V3, roll: number): FaunaPick {
+  private faunaAt(p: V3, roll: number, freshwater: boolean): FaunaPick {
     const alt = this.chart.altAt(p);
     if (alt < 0) return { kind: 'biome' };
     const w = this.chart.wetness(p);
     const r = (k: number) => hash(this.game.seed, roll, k) % 10000 / 10000;
-    return pickFauna({ a: alt / ALT_MAX, snow: w.snow > 0.2, wet: w.wet, marsh: w.marsh }, r(41), r(42), r(43));
+    return pickFauna({ a: alt / ALT_MAX, snow: w.snow > 0.2, wet: w.wet, marsh: w.marsh, freshwater }, r(41), r(42), r(43));
   }
 
   private startBattle(foe: Target) {
@@ -5885,9 +5895,9 @@ export class World {
     for (const m of b.foes) {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
       const tier = Math.floor(lvl);
-      this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size: m.look.size, species: m.look.species });
+      this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.shipAfloat, size: m.look.size, species: m.look.species });
       if (m.look.species) winMonster(g, m.look.species);
-      if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
+      if (this.shipAfloat && speciesById(m.look.species)?.home === HOME.Sea) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     }
     // [groups] the whole group pays out (combat.groupReward): every member's XP at its group share (no gold: t423u).
     // 2026-12-10: a fight pays 1-2 minutes of the current idle rate (combat.fightXp); t378u: Haste doubles it.

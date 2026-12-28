@@ -9,13 +9,14 @@ import { offlineWalk } from '../src/bigworld/offline';
 import { freshWorld } from '../src/bigworld/migrate';
 import { nameKnown } from '../src/bigworld/known-names';
 import { placesOf } from '../src/bigworld/places';
-import { baseTerrain, BLOCKED, WATER } from '../src/bigworld/gen';
+import { baseTerrain, BLOCKED, planet, Tile, WATER } from '../src/bigworld/gen';
 import {
   AT_DOCK, berth, dockedAt, harbourAt, harbourById, harbourOf, harbours, homeHarbour, landOf, nextSeaTry, planSea, routeTiles,
   SEA_TRIES, seaGrid, seaOpts, seaRoute, settleShip, type SeaTries,
 } from '../src/bigworld/ports';
 import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { crossesOcean, WaterKind } from '../src/bigworld/water';
+import { HOME, speciesById } from '../src/monsters/species';
 
 // A short crossing on seed 7 (ports.ts is seeded): a dock on the great landmass and the nearest dock on
 // an island across the same sea, about 1,400 tiles of sailing apart.
@@ -199,6 +200,41 @@ async function live(g: E.Game) {
   W.nextChest = 1e9; W.nextEnemy = 1e9;
   return { w, W, toasts };
 }
+
+test('live: a canoe meets freshwater monsters and a ship meets open-sea monsters', async () => {
+  const start = planet(SEED).spawn;
+  const g = game(start, [0, 0, 1]);
+  g.totalKills = 50;
+  const { w, W } = await live(g);
+  W.withinWalls = () => false;
+  W.icebergs = () => [];
+  w.chart.props.fill(0);
+  W.boat = true;
+  for (const [tile, vessel, water, home] of [
+    [Tile.Shallows, 'canoe', WaterKind.Lake, HOME.Riverbanks],
+    [Tile.Sea, 'ship', WaterKind.Ocean, HOME.Sea],
+  ] as const) {
+    // A wide inland river and the open sea are both water to the renderer.
+    w.chart.tiles.fill(tile);
+    W.walkChart.tiles.fill(tile);
+    W.waterKey = '';
+    W.reachFl = null;
+    W.enemy = null;
+    W.nextEnemy = 0;
+    W.vessel = vessel;
+    if (vessel === 'ship') {
+      const dock = { h: 'anchor', p: start };
+      g.world!.voyage = { from: dock, to: dock, name: 'the coast', route: [] };
+    }
+    assert.equal(w.kindAt(w.pos), water);
+    assert.equal(w.chart.terrainCounts(w.pos).sea > 0, vessel === 'ship');
+    assert.equal(w.chart.wetness(w.pos).wet, vessel === 'ship' ? 0 : 1);
+    W.explore();
+    assert.ok(W.enemy, `an encounter from the ${vessel}`);
+    const members = W.enemy.group ?? [W.enemy];
+    for (const member of members) assert.equal(speciesById(member.look.species)?.home, home);
+  }
+});
 
 test('live: on foot the open sea is a wall even with the ship; the party boards only at the ship\'s dock', async () => {
   const { a, A, B } = fixture();

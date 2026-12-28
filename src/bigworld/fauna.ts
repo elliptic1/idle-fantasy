@@ -37,6 +37,8 @@ export interface FaunaInput {
   /** Share of water, river and marsh tiles near the spawn (0..1), and of marsh alone. */
   wet: number;
   marsh: number;
+  /** The encounter starts in inland water, so use waterside fauna directly. */
+  freshwater?: boolean;
 }
 export type FaunaPick = { kind: 'mountain' | 'water' | 'elder'; species: Species } | { kind: 'biome' };
 
@@ -49,6 +51,12 @@ export const eligibleWater = (s: Species, i: FaunaInput) => s.name === 'Bog Wrai
 
 /** Who appears, from three independent rolls in 0..1: elder, roster and species. Blends gradually with altitude and wetness. */
 export function pickFauna(i: FaunaInput, rElder: number, rRoster: number, rSpecies: number): FaunaPick {
+  if (i.freshwater) {
+    const bank = WATERSIDE.filter(s => eligibleWater(s, i));
+    // Even a narrow stream supports frogs when the surrounding ground is mostly dry.
+    const species = bank[Math.floor(rSpecies * bank.length) % bank.length] ?? WATERSIDE[0];
+    return { kind: 'water', species };
+  }
   if (i.a >= ELDER_MIN && rElder < ELDER_CHANCE) return { kind: 'elder', species: ELDERS[Math.floor(rSpecies * ELDERS.length) % ELDERS.length] };
   const wm = mountainWeight(i.a);
   if (rRoster < wm) {

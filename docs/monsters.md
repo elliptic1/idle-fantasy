@@ -468,39 +468,39 @@ appear then in the best terrain.
 
 | Monster | Id | Category | Family | Look | When |
 | --- | --- | --- | --- | --- | --- |
-| Kraken | `kraken` | Sea creatures | Serpent | hand-drawn | Any time |
-| Ghost Whale | `ghost-ship` | Sea creatures | Golem | hand-drawn | Any time |
-| Sea Serpent | `sea-serpent` | Sea creatures | Serpent | Serpent + spikes | Any time |
-| Giant Crab | `giant-crab` | Sea creatures | Crab | Crab + spikes | Any time |
-| Drift Jelly | `drift-jelly` | Sea creatures | Slime | `jelly` + bubbles | Any time |
-| Storm Ray | `storm-ray` | Sea creatures | Bat | `ray` | Any time |
-| Reef Octopus | `reef-golem` | Sea creatures | Crab | `octo` + coral | Any time |
-| Brine Seahorse | `brine-drake` | Sea creatures | Serpent | `seahorse` | Any time |
+| Kraken | `kraken` | Sea creatures | Serpent | hand-drawn | Only in the open sea. |
+| Ghost Whale | `ghost-ship` | Sea creatures | Golem | hand-drawn | Only in the open sea. |
+| Sea Serpent | `sea-serpent` | Sea creatures | Serpent | Serpent + spikes | Only in the open sea. |
+| Giant Crab | `giant-crab` | Sea creatures | Crab | Crab + spikes | Only in the open sea. |
+| Drift Jelly | `drift-jelly` | Sea creatures | Slime | `jelly` + bubbles | Only in the open sea. |
+| Storm Ray | `storm-ray` | Sea creatures | Bat | `ray` | Only in the open sea. |
+| Reef Octopus | `reef-golem` | Sea creatures | Crab | `octo` + coral | Only in the open sea. |
+| Brine Seahorse | `brine-drake` | Sea creatures | Serpent | `seahorse` | Only in the open sea. |
 | Abyssal Ray | `abyssal-ray` | Sea creatures | Bat | `ray` + stars | Rare |
 | Sea Guardian | `sea-guardian` | Sea creatures | Serpent | hand-drawn | Guardian lair |
-| Reefjaw | `reefjaw` | Sea creatures | Serpent | `fish` | Only out at sea. |
-| Lanternfin | `lanternfin` | Sea creatures | Serpent | `fish` + glow | Only at night, only out at sea. |
-| Shell Titan | `shell-titan` | Sea creatures | Crab | `turtle` + coral | At sea or on the coast. Giant, comes alone. |
-| Tide Octo | `tide-octo` | Sea creatures | Crab | `octo` | At sea or on the coast. |
-| Moon Jelly | `moon-jelly` | Sea creatures | Slime | `jelly` | Only at night, at sea or on the coast. |
-| Colossal Squid | `colossal-squid` | Sea creatures | Serpent | `squid` | Only out at sea. Giant, comes alone. |
-| Storm Squid | `storm-squid` | Sea creatures | Serpent | `squid` | Only at night, only out at sea. |
-| Spinefin Puffer | `spinefin-puffer` | Sea creatures | Slime | `puffer` | Only out at sea. |
-| Coral Puffer | `coral-puffer` | Sea creatures | Slime | `puffer` | Only by day, only out at sea. |
-| Trench Lobster | `trench-lobster` | Sea creatures | Crab | `lobster` | Only at night, only out at sea. |
-| Golden Lobster | `golden-lobster` | Sea creatures | Crab | `lobster` | At sea or on the coast. |
-| Tusked Bull Seal | `tusked-bull-seal` | Sea creatures | Golem | `seal` | At sea or on the coast. |
-| Harbour Seal | `harbour-seal` | Sea creatures | Golem | `seal` | Only by day, at sea or on the coast. |
-| Pearl Nautilus | `pearl-nautilus` | Sea creatures | Crab | `nautilus` | Only out at sea. |
-| Sunset Nautilus | `sunset-nautilus` | Sea creatures | Crab | `nautilus` | Only by day, only out at sea. |
-| Tiger Shark | `tiger-shark` | Sea creatures | Serpent | `fish` | Only by day, only out at sea. |
-| Emerald Barracuda | `emerald-barracuda` | Sea creatures | Serpent | `fish` | Only out at sea. |
-| Sun Ray | `sun-ray` | Sea creatures | Bat | `ray` | Only by day, only out at sea. |
-| Crimson Ray | `crimson-ray` | Sea creatures | Bat | `ray` | Only at night, only out at sea. |
-| Crimson Jelly | `crimson-jelly` | Sea creatures | Slime | `jelly` | Only out at sea. |
-| Glass Jelly | `glass-jelly` | Sea creatures | Slime | `jelly` | Only at night, at sea or on the coast. |
-| Royal Seahorse | `royal-seahorse` | Sea creatures | Serpent | `seahorse` | Only by day, only out at sea. |
-| Leatherback | `leatherback` | Sea creatures | Crab | `turtle` | Only out at sea. |
+| Reefjaw | `reefjaw` | Sea creatures | Serpent | `fish` | Only in the open sea. |
+| Lanternfin | `lanternfin` | Sea creatures | Serpent | `fish` + glow | Only in the open sea, only at night. |
+| Shell Titan | `shell-titan` | Sea creatures | Crab | `turtle` + coral | In the open sea or along the coast. Giant, comes alone. |
+| Tide Octo | `tide-octo` | Sea creatures | Crab | `octo` | In the open sea or along the coast. |
+| Moon Jelly | `moon-jelly` | Sea creatures | Slime | `jelly` | In the open sea or along the coast, only at night. |
+| Colossal Squid | `colossal-squid` | Sea creatures | Serpent | `squid` | Only in the open sea. Giant, comes alone. |
+| Storm Squid | `storm-squid` | Sea creatures | Serpent | `squid` | Only in the open sea, only at night. |
+| Spinefin Puffer | `spinefin-puffer` | Sea creatures | Slime | `puffer` | Only in the open sea. |
+| Coral Puffer | `coral-puffer` | Sea creatures | Slime | `puffer` | Only in the open sea, only by day. |
+| Trench Lobster | `trench-lobster` | Sea creatures | Crab | `lobster` | Only in the open sea, only at night. |
+| Golden Lobster | `golden-lobster` | Sea creatures | Crab | `lobster` | In the open sea or along the coast. |
+| Tusked Bull Seal | `tusked-bull-seal` | Sea creatures | Golem | `seal` | In the open sea or along the coast. |
+| Harbour Seal | `harbour-seal` | Sea creatures | Golem | `seal` | In the open sea or along the coast, only by day. |
+| Pearl Nautilus | `pearl-nautilus` | Sea creatures | Crab | `nautilus` | Only in the open sea. |
+| Sunset Nautilus | `sunset-nautilus` | Sea creatures | Crab | `nautilus` | Only in the open sea, only by day. |
+| Tiger Shark | `tiger-shark` | Sea creatures | Serpent | `fish` | Only in the open sea, only by day. |
+| Emerald Barracuda | `emerald-barracuda` | Sea creatures | Serpent | `fish` | Only in the open sea. |
+| Sun Ray | `sun-ray` | Sea creatures | Bat | `ray` | Only in the open sea, only by day. |
+| Crimson Ray | `crimson-ray` | Sea creatures | Bat | `ray` | Only in the open sea, only at night. |
+| Crimson Jelly | `crimson-jelly` | Sea creatures | Slime | `jelly` | Only in the open sea. |
+| Glass Jelly | `glass-jelly` | Sea creatures | Slime | `jelly` | In the open sea or along the coast, only at night. |
+| Royal Seahorse | `royal-seahorse` | Sea creatures | Serpent | `seahorse` | Only in the open sea, only by day. |
+| Leatherback | `leatherback` | Sea creatures | Crab | `turtle` | Only in the open sea. |
 
 ### Mistveil Isle
 

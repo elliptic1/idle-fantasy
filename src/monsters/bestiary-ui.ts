@@ -100,8 +100,19 @@ export function showBestiary(h: BestiaryHost, page?: number) {
     const tag = RANK[s.rank];
     info.append(el('strong', '', met ? s.name : '???'));
     if (tag) info.append(el('em', `bst-tag ${s.rank}`, tag));
-    info.append(el('small', '', met ? s.note : s.rank === 'boss' ? `Guards a lair in ${hidden ? 'a hidden place' : home.name}.` : s.rank === 'rare' ? `A rare sight in ${hidden ? 'a hidden place' : home.name}. Look for the sparkle.` : `Lives in ${hidden ? 'a hidden place' : home.name}.${ruleHint(s) ? ` ${ruleHint(s)}` : ''}`));
-    if (met && ruleHint(s)) info.append(el('small', 'bst-count', ruleHint(s)));
+    const hint = ruleHint(s), place = hidden ? 'a hidden place' : home.name;
+    let note = s.note;
+    if (!met) {
+      if (s.home === HOME.Sea) note = hint + (s.rank === 'rare' ? ' Look for the sparkle.' : '');
+      else if (s.rank === 'boss') note = `Guards a lair in ${place}.`;
+      else if (s.rank === 'rare') note = `A rare sight in ${place}. Look for the sparkle.`;
+      else {
+        const habitat = s.home === HOME.Riverbanks ? 'Along rivers, lakes and marshes.' : `Lives in ${place}.`;
+        note = hint ? `${habitat} ${hint}` : habitat;
+      }
+    }
+    info.append(el('small', '', note));
+    if (met && hint) info.append(el('small', 'bst-count', hint));
     if (met) info.append(el('small', 'bst-count', `Met ${st.seen[s.id]} · defeated ${won}`));
     card.append(info);
     grid.append(card);
@@ -128,9 +139,11 @@ class Banner {
     const n = el('div', `bst-banner px-panel ${s.rank}`);
     n.setAttribute('role', 'status');
     const words = el('div', 'bst-banner-words');
-    const where = HOMES[s.home].hidden ? 'Found only on Mistveil Isle' : s.home === HOME.Highlands || s.home === HOME.Riverbanks || s.home === HOME.Sea ? `Lives in the ${HOMES[s.home].name}` : `Found only in ${HOMES[s.home].name}`;
+    const where = HOMES[s.home].hidden ? 'Found only on Mistveil Isle' : s.home === HOME.Riverbanks ? 'Along rivers, lakes and marshes' : s.home === HOME.Highlands ? 'Lives in the Highlands' : `Found only in ${HOMES[s.home].name}`;
+    const hint = ruleHint(s).replace(/\.$/, '');
+    const habitat = s.home === HOME.Sea ? hint : [where, hint].filter(Boolean).join(' · ');
     words.append(el('small', 'bst-banner-kicker', s.rank === 'rare' ? 'Rare monster!' : s.rank === 'boss' ? 'New boss!' : 'New monster!'),
-      el('strong', '', s.name), el('small', '', ruleHint(s) ? `${where} · ${ruleHint(s).replace(/\.$/, '')}` : where));
+      el('strong', '', s.name), el('small', '', habitat));
     n.append(speciesCanvas(s, 64, false), words);
     let done = false;
     const close = () => {

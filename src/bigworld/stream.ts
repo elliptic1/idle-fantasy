@@ -1,7 +1,7 @@
 // Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, partyTile, CHUNK, chunkKey, generateChunk, lmPins, NO_LEVEL, seaStructure, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, partyTile, CHUNK, chunkKey, generateChunk, isSeaAt, lmPins, NO_LEVEL, seaStructure, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { CODE_NONE, type Structure } from './structures';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
@@ -374,7 +374,7 @@ export class Chart {
     return this.alt[y * this.n + x] / 4;
   }
 
-  /** Share of water/river/marsh cells, of marsh alone and of snow, in a (2r+1)² box around p. */
+  /** Share of inland water, marsh alone and snow, in a (2r+1)² box around p. */
   wetness(p: V3, r = 6) {
     const c = this.toChart(p);
     if (!c) return { wet: 0, marsh: 0, snow: 0 };
@@ -382,16 +382,17 @@ export class Chart {
     let n = 0, wet = 0, marsh = 0, snow = 0;
     for (let y = y0 - r; y <= y0 + r; y++) for (let x = x0 - r; x <= x0 + r; x++) {
       if (x < 0 || y < 0 || x >= this.n || y >= this.n) continue;
-      const t = this.tiles[y * this.n + x];
+      const i = y * this.n + x, t = this.tiles[i];
       n++;
       if (t === Tile.Snow) snow++;
-      else if (t === Tile.Marsh) { marsh++; wet++; } else if (WATER[t] || t === Tile.River || t === Tile.Ford) wet++;
+      else if (t === Tile.Marsh) { marsh++; wet++; }
+      else if ((WATER[t] && !this.saltwaterCell(i)) || t === Tile.River || t === Tile.Ford) wet++;
     }
     return n ? { wet: wet / n, marsh: marsh / n, snow: snow / n } : { wet: 0, marsh: 0, snow: 0 };
   }
 
   /**
-   * Monster variety spawn rules (monsters/species.ts nearKinds): tiles of sea (and shallows), lava,
+   * Monster variety spawn rules (monsters/species.ts nearKinds): tiles of salt water, lava,
    * forest, sand and snow within r tiles of p, and how many tiles were looked at.
    */
   terrainCounts(p: V3, r = 8) {
@@ -401,15 +402,29 @@ export class Chart {
     const x0 = Math.floor(c.x), y0 = Math.floor(c.y);
     for (let y = y0 - r; y <= y0 + r; y++) for (let x = x0 - r; x <= x0 + r; x++) {
       if (x < 0 || y < 0 || x >= this.n || y >= this.n) continue;
-      const t = this.tiles[y * this.n + x];
+      const i = y * this.n + x, t = this.tiles[i];
       out.n++;
-      if (t === Tile.Sea || t === Tile.Shallows) out.sea++;
+      if (this.saltwaterCell(i)) out.sea++;
       else if (t === Tile.Lava) out.lava++;
       else if (t === Tile.Forest) out.forest++;
       else if (t === Tile.Sand) out.sand++;
       else if (t === Tile.Snow) out.snow++;
     }
     return out;
+  }
+
+  /** Sea tiles and marine shallows. Inland lakes and wide rivers also use Tile.Shallows. */
+  private saltwaterCell(i: number) {
+    const t = this.tiles[i];
+    return t === Tile.Sea || (t === Tile.Shallows && this.wl[i] === NO_LEVEL
+      && isSeaAt(this.seed, fromFace(this.cFace[i], this.cI[i] + 0.5, this.cJ[i] + 0.5)));
+  }
+
+  saltwater(p: V3) {
+    const c = this.toChart(p);
+    if (!c) return false;
+    const x = Math.floor(c.x), y = Math.floor(c.y);
+    return x >= 0 && y >= 0 && x < this.n && y < this.n && this.saltwaterCell(y * this.n + x);
   }
 
   /** Props (trees, rocks, reeds...) within r tiles of p: 0 in a clearing (encounters prefer those). */
