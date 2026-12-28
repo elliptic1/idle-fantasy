@@ -1,17 +1,29 @@
 # Hero art style: front-facing chibi
 
 > Since 2026-12-27 the Heroes screen, the Details page and all portraits draw the world's own hero up
-> close (`src/ui/heroFigure.ts`), wearing the equipped gear. What follows now applies to the title splash.
+> close (`src/ui/heroFigure.ts`), wearing the equipped gear. Since 2026-12-28 the title splash has its own,
+> finer heroes (next section). What follows after that describes `src/hero-front.ts` and its proof sheet.
 
-One style for every hero that looks at the camera: the title splash, the Heroes list portraits,
-the Hero status (detail) screen and quest dialogue portraits. All of them are drawn by one
-renderer, `src/hero-front.ts`, so they cannot drift apart. The overworld and battles keep the back
-view (`src/hero-hd.ts`): the party walks away from the camera there.
+## Title splash heroes
+
+`tools/splash/heroes.ts` draws the four, `tools/splash/pixelfig.ts` shades them, and
+`npx tsx tools/splash-heroes.ts` writes `public/title/splash-heroes.png`. Then remake the boot picture with
+`node tools/boot-art.mjs`, or tests/splash.test.ts fails.
+
+- Grid: 360 x 640, exactly twice as fine as the scene. About 2.6 heads tall.
+- 6-tone hue-shifted ramps, light from the upper left, hard pixels (no antialiasing, no dithering), a dark
+  coloured outline, and the horizon's warm light on every edge that faces right. The wind blows right.
+- Faces: large eyes with iris, catchlight and lashes; brows, a hint of nose and blush, and a mouth each.
+- Mira: swept ember hair, long over the shoulders, sword raised, hand on her hip, a bold grin. Knight: open helm
+  with a red plume, planted spear, heater shield, a calm smile. Rogue: green hood, teal scarf, two daggers (one up,
+  one reversed), a smirk. Iona: star hat, long indigo hair, crystal staff, a spark over her open palm.
+
+One style for any job facing the camera, drawn by one renderer, `src/hero-front.ts`. The overworld and
+battles keep the back view (`src/hero-hd.ts`): the party walks away from the camera there.
 
 Proof sheet (all 21 jobs; child row then grown-up row; last row: armour rank 2 and 5, generated
 cloaks, two dyes, blink, raise / strike / cheer poses, a breath frame):
-`docs/art/hero-front-proof.png`, made by `npx tsx tools/hero-front-sheet.ts`, which also writes
-the splash sheet `public/title/splash-heroes.png`.
+`docs/art/hero-front-proof.png`, made by `npx tsx tools/hero-front-sheet.ts`.
 
 ## Proportions
 
@@ -20,9 +32,7 @@ the splash sheet `public/title/splash-heroes.png`.
   hero. Headgear adds height on top.
 - The figure is symmetric about the centre line, standing square to the camera, feet 1 px apart
   and arms at the sides. Asymmetry comes from hair, headgear, weapons and capes.
-- Grid: one sprite pixel is one pixel of the scene it sits in. The splash heroes are on the title
-  scene's own 180 x 320 grid (no finer overlay grid); the Hero screen's stage is drawn at sprite
-  pixel resolution and scaled by a whole number.
+- Grid: one sprite pixel is one pixel of the scene it sits in.
 
 ## Faces (the important part)
 

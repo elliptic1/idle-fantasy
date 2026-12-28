@@ -1,25 +1,18 @@
-// Front-facing hero sheets (docs/art-style.md), rendered by the game's own renderer
-// (src/hero-front.ts) so the splash, the proof sheet and the in-game screens are one style.
+// Front-facing hero proof sheet (docs/art-style.md), rendered by src/hero-front.ts.
+// (The title splash's own, finer heroes come from tools/splash-heroes.ts.)
 //
-//   npx tsx tools/hero-front-sheet.ts            # public/title/splash-heroes.png + docs/art/hero-front-proof.png
-//   npx tsx tools/hero-front-sheet.ts --preview  # also writes 4x previews next to them
-//
-// Splash sheet: rows Warrior, Knight, Thief (Rogue), Black Mage (Arcanist); columns 4 idle-breath
-// frames, then the same 4 blinking. Frame SPLASH_FW x SPLASH_FH, feet on the bottom row, x = 0 on
-// column SPLASH_CX. Prints the weapon tips (glint spots) for src/intro.ts.
+//   npx tsx tools/hero-front-sheet.ts            # docs/art/hero-front-proof.png
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildFront, type FrontImage, type FrontOpts, type FrontWeapon } from '../src/hero-front';
-import { JOB_OUTFIT_GIRL, GIRLS } from '../src/art';
 import { JOBS } from '../src/jobs/data';
 import { DYES } from '../src/gems';
 import type { Dress } from '../src/hero-hd';
 import { rampHex } from '../src/pix';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const preview = process.argv.includes('--preview');
 
 // ---- tiny PNG writer
 const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
@@ -70,31 +63,6 @@ class Sheet {
   }
 }
 
-// ---- splash sheet
-export const SPLASH_FW = 56, SPLASH_FH = 76, SPLASH_CX = 28;
-export const SPLASH_PARTY: { job: number; weapon: FrontWeapon; shield?: boolean }[] = [
-  { job: 0, weapon: 'sword' },
-  { job: 1, weapon: 'spear', shield: true },
-  { job: 2, weapon: 'daggers' },
-  { job: 3, weapon: 'staff' },
-];
-
-function splash() {
-  const s = new Sheet(SPLASH_FW * 8, SPLASH_FH * 4);
-  const tips: string[] = [];
-  SPLASH_PARTY.forEach((h, row) => {
-    for (let c = 0; c < 8; c++) {
-      const img = buildFront(h.job, { dress: GIRLS[row] ? JOB_OUTFIT_GIRL : undefined, frame: c % 4, blink: c >= 4, weapon: h.weapon, shield: h.shield });
-      s.put(img, c * SPLASH_FW + SPLASH_CX, row * SPLASH_FH + SPLASH_FH - 1);
-      if (c === 0 && img.tip) tips.push(`[${SPLASH_CX + img.tip[0]}, ${SPLASH_FH - 1 + img.tip[1]}]`);
-    }
-  });
-  const out = resolve(ROOT, 'public/title/splash-heroes.png');
-  s.save(out);
-  if (preview) s.save(out.replace('.png', '-preview.png'), 4);
-  console.log(`splash sheet ${s.w}x${s.h}; glints (sprite px): ${tips.join(', ')}`);
-}
-
 // ---- proof sheet: every job, child and grown-up, plus dress variants
 const WEAPON: Record<string, FrontWeapon> = { sword: 'sword', spear: 'spear', dagger: 'dagger', staff: 'staff', axe: 'axe' };
 function proof() {
@@ -139,5 +107,4 @@ function proof() {
   console.log(`proof sheet ${s.w * 3}x${s.h * 3} -> ${out}`);
 }
 
-splash();
 proof();

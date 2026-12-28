@@ -3,6 +3,7 @@
 
 /** When the picture went up (performance.now()), or null: not shown, or already replaced. */
 let shownAt: number | null = null;
+let dropped = false;
 const el = () => document.getElementById('boot-art');
 
 /** Put the picture up; resolves once it has been painted (or after 300 ms: never holds the game up). */
@@ -11,6 +12,7 @@ export async function showBootArt(): Promise<void> {
   if (!art) return;
   const painted = (async () => {
     await art.decode();
+    if (dropped) return;   // decoded only after the live title was up
     art.hidden = false;
     shownAt = performance.now();
     await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r)));
@@ -20,8 +22,9 @@ export async function showBootArt(): Promise<void> {
 
 export const bootArtShownAt = () => shownAt;
 
-/** The live title has drawn its first full frame. */
+/** The live title has drawn its first full frame, or was tapped away before it could. */
 export function dropBootArt(): void {
+  dropped = true;
   shownAt = null;
   el()?.remove();
 }

@@ -14,7 +14,7 @@ test('the page starts with start.ts, which pulls the game in only after the pict
   assert.doesNotMatch(start, /^import .*'\.\/main'/m);
   assert.ok(start.indexOf('await showBootArt()') < start.indexOf("import('./main')"));
   const png = readFileSync(new URL('../public/title/boot.png', import.meta.url));
-  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [180, 320], 'the title canvas size');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [360, 640], 'the title party canvas size');
 });
 
 test('a possible update relaunch holds the picture back until the native side answers', () => {

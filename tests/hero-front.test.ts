@@ -2,7 +2,6 @@
 // gets a face in the one style, inside the frame the Hero screens and the splash use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { buildFront, FRONT } from '../src/hero-front';
 import { JOBS } from '../src/jobs/data';
 import { DYES } from '../src/gems';
@@ -55,9 +54,4 @@ test('grown-ups stand taller; dye and armour rank change the outfit; same input,
   const dyed = buildFront(3, { dress: { ...dress, dye: { main: DYES[2].main, accent: DYES[2].accent } } });
   assert.notDeepEqual(dyed.rgba, buildFront(3).rgba);
   assert.notDeepEqual(buildFront(1, { dress: { ...dress, rank: 5 } }).rgba, buildFront(1).rgba);
-});
-
-test('the splash sheet comes from this renderer: 4 heroes x 8 frames of 56x76', () => {
-  const b = readFileSync('public/title/splash-heroes.png');
-  assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [56 * 8, 76 * 4]);
 });

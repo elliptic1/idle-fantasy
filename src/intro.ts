@@ -674,9 +674,11 @@ const TITLE_LAYERS = {
   sky: './title/title-sky-180x320.png',
   sword: './title/title-sword-180x320.png',
   planet: './title/title-planet-180x320.png',
-  party: './title/party-run-sheet.png',
+  // rows Mira (Warrior), Knight, Rogue, Iona (Arcanist); see PARTY_FW below
+  party: './title/splash-heroes.png',
   logo: './title/logo.png',
 };
+type TitleArt = Partial<Record<keyof typeof TITLE_LAYERS, HTMLImageElement>>;
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -688,30 +690,35 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-async function loadAll<K extends string>(srcs: Record<K, string>): Promise<Record<K, HTMLImageElement>> {
-  const keys = Object.keys(srcs) as K[];
-  const imgs = await Promise.all(keys.map((k) => loadImage(srcs[k])));
-  return Object.fromEntries(keys.map((k, i) => [k, imgs[i]])) as Record<K, HTMLImageElement>;
+/** The title's layers. Kept for the next splash (a resume), so that one is up at once. A file that will
+ *  not load is asked for once more, then left out: the rest of the picture still shows. */
+let titleArt: Promise<TitleArt> | null = null;
+function loadTitleArt(): Promise<TitleArt> {
+  return titleArt ??= Promise.all(Object.entries(TITLE_LAYERS).map(async ([k, src]) =>
+    [k, await loadImage(src).catch(() => loadImage(src)).catch(() => null)] as const,
+  )).then((all) => {
+    const got = all.filter(([, img]) => img);
+    if (got.length < all.length) titleArt = null;   // try again on the next splash
+    return Object.fromEntries(got) as TitleArt;
+  });
 }
 
-// The splash party (tools/hero-front-sheet.ts, the same front-facing renderer as the Heroes
-// screens; style in docs/art-style.md): four heroes on the scene's own pixel grid, drawn on an
-// overlay canvas. Rows Warrior, Knight, Rogue, Arcanist; columns 4 idle-breath frames, then the
-// same 4 blinking. Sprite pixels; feet on row PARTY_FEET, centred on PARTY_CX.
-const PARTY_SHEET = './title/splash-heroes.png';
-const PARTY_FW = 56;
-const PARTY_FH = 76;
-const PARTY_CX = 28;
-const PARTY_FEET = 75;
+// The splash party (tools/splash-heroes.ts; style in docs/art-style.md): four heroes on an overlay
+// canvas exactly twice as fine as the scene. Columns: 4 idle-breath frames, then the same 4 blinking.
+// Sprite pixels; feet on row PARTY_FEET, centred on PARTY_CX.
+const PARTY_FW = 112;
+const PARTY_FH = 136;
+const PARTY_CX = 56;
+const PARTY_FEET = 134;
 /** Overlay pixels per scene pixel. */
-const PARTY_RES = 1;
-/** Each hero's spot on the planet crest, in overlay pixels: centre x, feet y (scene x 38, 75, 107, 140). */
-const PARTY_SPOTS: [number, number][] = [[38, 257], [75, 251], [107, 251], [140, 256]];
+const PARTY_RES = 2;
+/** Each hero's spot on the planet crest, in overlay pixels: centre x, feet y. */
+const PARTY_SPOTS: [number, number][] = [[82, 514], [145, 503], [209, 503], [279, 512]];
+/** Drawing order: the two in the middle stand a step behind. */
+const PARTY_ORDER = [1, 2, 0, 3];
 /** Where each hero's weapon catches the light (sprite pixels), and the Arcanist's crystal. */
-const PARTY_GLINTS: [number, number][] = [[14, 49], [17, 30], [15, 58], [17, 31]];
-const ORB: [number, number] = [17, 31];
-
-const LOGO_GOLD: RGB[] = ['#fff8d2', '#ffe58a', '#ffc94d', '#f39f2e', '#d06f22', '#9a4419'].map(hex);
+const PARTY_GLINTS: [number, number][] = [[17, 22], [27, 12], [22, 50], [26, 26]];
+const ORB: [number, number] = [26, 26];
 
 export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStart: () => void }): () => void {
   const reduced = prefersReducedMotion();
@@ -738,7 +745,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   hit.className = 'intro-hit';
   hit.setAttribute('aria-label', opts.continuing ? 'Continue your journey' : 'Begin');
 
-  // The party gets its own canvas at 1.5x the scene's resolution, stacked on top (same aspect,
+  // The party gets its own canvas at twice the scene's resolution, stacked on top (same aspect,
   // so object-fit lines the two up exactly).
   const [heroCanvas, hctx] = makeCanvas(TW * PARTY_RES, TH * PARTY_RES);
   heroCanvas.className = 'intro-canvas';
@@ -747,91 +754,20 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   layer.append(canvas, heroCanvas, heading, hit);
   root.append(layer);
 
-  // ---- static assets -----------------------------------------------------
-  const HORIZON_Y = 226; // planet crest
-  const PR = 300; // planet radius
-  const PCX = TW / 2;
-  const PCY = HORIZON_Y + PR;
-  const skyPal = ['#07071c', '#0e0d2c', '#18153f', '#271b55', '#3b2166', '#552770', '#7b3274', '#a64571', '#cf606a', '#ee8a62', '#ffbd73', '#ffe0a0'].map(hex);
-  const sky = gradientCanvas(TW, TH, skyPal, HORIZON_Y + 30, -8);
-  const stars = makeStars(110, TW, 200, 42);
-  const planet = new Sphere({
-    w: TW,
-    h: TH - HORIZON_Y + 14,
-    cx: PCX,
-    cy: PR + 12,
-    R: PR,
-    k: 0.75,
-    light: (nx, _ny, _nz, edge) => {
-      const centre = 1 - Math.min(1, Math.abs(nx) * 2.4);
-      return clamp(0.06 + Math.exp(-edge / 16) * (0.45 + 0.5 * centre) + Math.exp(-edge / 60) * 0.12);
-    },
-    rim: ['#ffe9b0', '#ffc27a', '#f28a6a'].map(hex),
-    atmo: { colors: ['#ffd38f', '#ff9f7a', '#e2708a', '#9e5aa8'].map(hex), width: 9, power: 1.4 },
-  });
-  const cloudPalFar = ['#3a2462', '#5c3277', '#8a4a86', '#b8698e'].map(hex);
-  const cloudPalNear = ['#4a2a66', '#7a3e7e', '#c0608a', '#f39a92', '#ffd0a8'].map(hex);
-  const cloudsFar = [makeCloud(46, 12, 3, cloudPalFar), makeCloud(34, 10, 9, cloudPalFar), makeCloud(52, 13, 21, cloudPalFar)];
-  const cloudsNear = [makeCloud(60, 16, 5, cloudPalNear), makeCloud(44, 14, 17, cloudPalNear)];
-  const farLane = [
-    { c: 0, x: 8, y: 148 },
-    { c: 1, x: 96, y: 162 },
-    { c: 2, x: 150, y: 140 },
-  ];
-  const nearLane = [
-    { c: 0, x: -10, y: 182 },
-    { c: 1, x: 110, y: 194 },
-  ];
-
-  const logoTop = renderText('IDLE', { scale: 3, fill: LOGO_GOLD, outline: hex('#2b0f2e'), shadow: hex('#0c0516'), shadowOffset: 2, bevel: true, tracking: 3 });
-  const logoBot = renderText('FANTASY', { scale: 3, fill: LOGO_GOLD, outline: hex('#2b0f2e'), shadow: hex('#0c0516'), shadowOffset: 2, bevel: true, tracking: 2 });
-  const subtitle = renderText('A PIXEL QUEST', { fill: ['#e9ddff', '#c7b3f2', '#a68be0'].map(hex), outline: hex('#1a0f30'), shadow: hex('#07040f'), shadowOffset: 1, tracking: 1 });
   const prompt = renderText(promptText, { fill: ['#ffffff', '#fff1cf', '#ffd98f'].map(hex), outline: hex('#1a0f28'), shadow: hex('#07040f'), shadowOffset: 1, tracking: 1 });
   // The installed app's real version (CI stamps it per release); package.json's floor on web.
   const versionArt = (v: string) => smallText('V' + v, ['#b6acd6', '#9a8fbd'].map(hex), hex('#120c22'));
   let version = versionArt(pkgVersion);
-  if (Capacitor.isNativePlatform()) void App.getInfo().then(i => { if (disposed) return; version = versionArt(i.version); if (reduced && mode !== 'wait') draw(0); }).catch(() => {});
-
-  const LOGO_Y = 44;
-  const topX = Math.round((TW - logoTop.w) / 2);
-  const botX = Math.round((TW - logoBot.w) / 2);
-  const botY = LOGO_Y + logoTop.h + 2;
-  const subY = botY + logoBot.h + 9;
+  if (Capacitor.isNativePlatform()) void App.getInfo().then(i => { if (disposed) return; version = versionArt(i.version); if (reduced) draw(0); }).catch(() => {});
 
   let disposed = false;
-  // Hand-made art: animated layers first, then the flat composite, then the
-  // procedural scene. Nothing is drawn until we know which one we have.
-  let mode: 'wait' | 'layers' | 'art' | 'procedural' = 'wait';
-  let layers: Record<keyof typeof TITLE_LAYERS, HTMLImageElement> | null = null;
-  let art: HTMLImageElement | null = null;
-  const settle = (m: typeof mode) => {
-    if (disposed || mode !== 'wait') return;
-    mode = m;
-    if (reduced) draw(0);
-  };
-  const waitTimer = window.setTimeout(() => settle('procedural'), 2500);
-  loadAll(TITLE_LAYERS)
-    .then((l) => {
-      layers = l;
-      settle('layers');
-    })
-    .catch(() =>
-      loadImage('./title-art.png').then(
-        (img) => {
-          art = img;
-          settle('art');
-        },
-        () => settle('procedural'),
-      ),
-    );
+  // Nothing but night sky until every layer is in; on a cold start #boot-art covers that wait.
+  let art: TitleArt | null = null;
+  let bootArtDropped = false;
+  void loadTitleArt().then((l) => { art = l; if (!disposed && reduced) draw(0); });
   const twinkles = makeStars(26, TW, 170, 77, 1.3);
-  // The front-facing party (tools/hero-front-sheet.ts); the old 22x24 run sheet stays the fallback.
-  let partySheet: HTMLImageElement | null = null;
-  let partySettled = false;
-  loadImage(PARTY_SHEET).then((img) => { partySheet = img; }, () => {}).then(() => { partySettled = true; if (reduced && mode === 'layers') draw(0); });
   // Blinks: each hero on their own irregular clock.
   const blinkAt = [1.6, 2.9, 2.2, 3.6];
-  let heroesDrawn = false;
 
   // visible area of the cover-fitted canvas, in low-res pixels
   let view = { x0: 0, y0: 0, x1: TW, y1: TH };
@@ -856,61 +792,16 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   let last = 0;
   let start = 0;
 
-  const surfaceY = (x: number) => PCY - Math.sqrt(PR * PR - (x - PCX) * (x - PCX));
-
-  function drawScene(t: number) {
-    ctx.drawImage(sky, 0, 0);
-    drawStars(ctx, stars, t, 200, reduced);
-    // a small crescent moon
-    const mx = 138;
-    const my = 128;
-    ctx.fillStyle = '#fff1c8';
-    for (let y = -5; y <= 5; y++)
-      for (let x = -5; x <= 5; x++) {
-        const inMoon = x * x + y * y <= 25;
-        const inBite = (x - 2) * (x - 2) + (y + 1) * (y + 1) <= 18;
-        if (inMoon && !inBite) ctx.fillRect(mx + x, my + y, 1, 1);
-      }
-
-    for (const c of farLane) {
-      const img = cloudsFar[c.c];
-      const span = TW + img.width;
-      const x = ((((c.x - t * 1.6) % span) + span) % span) - img.width;
-      ctx.drawImage(img, Math.round(x), c.y);
-    }
-    if (shooter) drawShooter(ctx, shooter);
-    ctx.drawImage(planet.render(reduced ? 0 : -t * 7), 0, HORIZON_Y - 12);
-    for (const c of nearLane) {
-      const img = cloudsNear[c.c];
-      const span = TW + img.width;
-      const x = ((((c.x - t * 4) % span) + span) % span) - img.width;
-      ctx.drawImage(img, Math.round(x), c.y);
-    }
-    // the party walking along the crest
-    const xs = [58, 79, 100, 121];
-    xs.forEach((x, i) => {
-      const frame = (reduced ? 0 : Math.floor(t * 3.5 + i * 0.5) % 2) as 0 | 1;
-      drawHero(ctx, i, frame, true, x, Math.round(surfaceY(x)) + 1, 2);
-    });
-    // staff glow halo
-    if (!reduced) {
-      const gx = 121 + 6;
-      const gy = Math.round(surfaceY(121)) + 1 - 30;
-      ctx.fillStyle = `rgba(255,140,240,${0.18 + 0.12 * Math.sin(t * 5)})`;
-      ctx.fillRect(gx - 2, gy - 1, 5, 3);
-      ctx.fillRect(gx - 1, gy - 2, 3, 5);
-    }
-  }
-
-  function drawLayers(t: number) {
-    const L = layers!;
-    ctx.drawImage(L.sky, 0, 0);
+  function drawLayers(L: TitleArt, t: number) {
+    ctx.fillStyle = '#0b0a1f';
+    ctx.fillRect(0, 0, TW, TH);
+    if (L.sky) ctx.drawImage(L.sky, 0, 0);
     drawStars(ctx, twinkles, t, 260, reduced);
     if (shooter) drawShooter(ctx, shooter);
     // sword: gentle bob and a pulsing glow
     const bob = reduced ? 0 : Math.round(Math.sin(t * 1.3) * 1.5);
-    ctx.drawImage(L.sword, 0, bob);
-    if (!reduced) {
+    if (L.sword) ctx.drawImage(L.sword, 0, bob);
+    if (L.sword && !reduced) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = 0.12 + 0.12 * (0.5 + 0.5 * Math.sin(t * 2.2));
@@ -925,15 +816,9 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
         ctx.fillRect(90, gy - 1, 1, 3);
       }
     }
-    ctx.drawImage(L.planet, 0, 0);
-    // the party, standing together on the crest
-    if (partySheet) drawParty(t);
-    else {
-      [60, 80, 100, 120].forEach((x, i) => {
-        const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
-        ctx.drawImage(L.party, f * 22, i * 24, 22, 24, x - 11, 252 - 23 - (f ? 1 : 0), 22, 24);
-      });
-    }
+    if (L.planet) ctx.drawImage(L.planet, 0, 0);
+    if (L.party) drawParty(L.party, t);
+    if (!L.logo) return;
     ctx.drawImage(L.logo, Math.round(TW / 2 - L.logo.width / 2), Math.round(66 - L.logo.height / 2));
     // a small shimmer over the logo
     if (!reduced) {
@@ -950,58 +835,48 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   }
 
   /** The party on the overlay canvas: idle breathing, blinks, weapon glints, the crystal's glow. */
-  function drawParty(t: number) {
-    const sheet = partySheet!;
+  function drawParty(sheet: HTMLImageElement, t: number) {
     hctx.clearRect(0, 0, heroCanvas.width, heroCanvas.height);
-    heroesDrawn = true;
-    PARTY_SPOTS.forEach(([cx, feet], i) => {
-      const x = cx - PARTY_CX;
-      const y = feet - PARTY_FEET;
+    // ~2.4 s breaths, each hero a little out of step with the others
+    const breath = (i: number) => Math.floor(((t / 2.4 + i * 0.27) % 1) * 4);
+    for (const i of PARTY_ORDER) {
+      const [cx, feet] = PARTY_SPOTS[i];
       // a soft contact shadow on the grass
-      hctx.fillStyle = 'rgba(20,10,40,0.32)';
-      hctx.fillRect(cx - 8, feet - 1, 17, 3);
-      hctx.fillRect(cx - 11, feet, 23, 1);
-      let f = 0;
+      hctx.fillStyle = 'rgba(20,10,40,0.34)';
+      hctx.fillRect(cx - 20, feet - 2, 42, 5);
+      hctx.fillRect(cx - 26, feet - 1, 56, 3);
       let blink = false;
       if (!reduced) {
-        // ~2.2 s breaths, each hero a little out of step with the others
-        f = Math.floor(((t / 2.2 + i * 0.27) % 1) * 4);
         if (t >= blinkAt[i] + 0.14) blinkAt[i] = t + 2.4 + rnd() * 3;
         blink = t >= blinkAt[i];
       }
-      hctx.drawImage(sheet, (f + (blink ? 4 : 0)) * PARTY_FW, i * PARTY_FH, PARTY_FW, PARTY_FH, x, y, PARTY_FW, PARTY_FH);
-    });
+      hctx.drawImage(sheet, (breath(i) + (blink ? 4 : 0)) * PARTY_FW, i * PARTY_FH, PARTY_FW, PARTY_FH, cx - PARTY_CX, feet - PARTY_FEET, PARTY_FW, PARTY_FH);
+    }
     if (reduced) return;
+    const at = (i: number, [x, y]: [number, number]) => [PARTY_SPOTS[i][0] - PARTY_CX + x, PARTY_SPOTS[i][1] - PARTY_FEET + y - [0, 1, 2, 1][breath(i)]];
     // the Arcanist's crystal pulses
-    const [ox, oy] = ORB;
-    const [acx, afeet] = PARTY_SPOTS[3];
-    const lift = Math.floor(((t / 2.2 + 3 * 0.27) % 1) * 4) % 3 ? 1 : 0;
-    const px = acx - PARTY_CX + ox;
-    const py = afeet - PARTY_FEET + oy - lift;
+    const [px, py] = at(3, ORB);
     const pulse = 0.5 + 0.5 * Math.sin(t * 3);
     hctx.save();
     hctx.globalCompositeOperation = 'lighter';
-    hctx.fillStyle = `rgba(120,200,255,${0.1 + 0.12 * pulse})`;
-    hctx.fillRect(px - 6, py - 3, 13, 7);
-    hctx.fillRect(px - 3, py - 6, 7, 13);
-    hctx.fillStyle = `rgba(160,230,255,${0.12 + 0.18 * pulse})`;
-    hctx.fillRect(px - 3, py - 1, 7, 3);
-    hctx.fillRect(px - 1, py - 3, 3, 7);
+    for (const [r, a] of [[17, 0.09], [12, 0.13], [7, 0.18]]) {
+      hctx.fillStyle = `rgba(120,200,255,${a * (0.5 + pulse)})`;
+      for (let y = -r; y <= r; y++) {
+        const half = Math.floor(Math.sqrt(r * r - y * y));
+        hctx.fillRect(px - half, py + y, half * 2 + 1, 1);
+      }
+    }
     hctx.restore();
     // a glint runs along the heroes' weapons in turn
-    const g = t % 5.6;
-    const who = Math.floor(g / 1.4);
-    const k = (g % 1.4) / 0.5;
+    const who = Math.floor((t % 5.6) / 1.4);
+    const k = (t % 1.4) / 0.5;
     if (k < 1) {
-      const [gx, gy] = PARTY_GLINTS[who];
-      const [hcx, hfeet] = PARTY_SPOTS[who];
-      const sx = hcx - PARTY_CX + gx;
-      const sy = hfeet - PARTY_FEET + gy;
-      const r = k < 0.3 || k > 0.7 ? 1 : 2;
+      const [sx, sy] = at(who, PARTY_GLINTS[who]);
+      const r = k < 0.3 || k > 0.7 ? 2 : 5;
       hctx.fillStyle = 'rgba(255,255,255,0.95)';
       hctx.fillRect(sx - r, sy, r * 2 + 1, 1);
       hctx.fillRect(sx, sy - r, 1, r * 2 + 1);
-      if (r > 1) hctx.fillRect(sx - 1, sy - 1, 3, 3);
+      if (r > 2) hctx.fillRect(sx - 1, sy - 1, 3, 3);
     }
   }
 
@@ -1011,82 +886,15 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     ctx.drawImage(version.canvas, Math.floor(view.x1 - version.w - 3), Math.floor(view.y1 - version.h - 3));
   }
 
-  function drawLogo(t: number) {
-    ctx.drawImage(logoTop.canvas, topX, LOGO_Y);
-    ctx.drawImage(logoBot.canvas, botX, botY);
-    // shimmer sweep
-    if (!reduced) {
-      const period = 4.2;
-      const p = (t % period) / 1.4;
-      if (p < 1) {
-        const band = lerp(-30, 170, p);
-        const sweep = (art: TextArt, ox: number, oy: number) => {
-          for (const [x, y] of art.fill) {
-            const k = x + ox + (y + oy) * 0.55 - band;
-            if (k > -4 && k < 4) {
-              ctx.fillStyle = `rgba(255,255,255,${(1 - Math.abs(k) / 4) * 0.85})`;
-              ctx.fillRect(x + ox, y + oy, 1, 1);
-            }
-          }
-        };
-        sweep(logoTop, topX, LOGO_Y);
-        sweep(logoBot, botX, botY);
-      }
-      // a couple of sparkles that blink on the letters
-      const sparks = [
-        [topX + 3, LOGO_Y + 3, 0],
-        [botX + logoBot.w - 6, botY + 4, 1.7],
-        [botX + 30, botY + logoBot.h - 5, 3.1],
-      ];
-      for (const [sx, sy, ph] of sparks) {
-        const k = Math.sin(t * 2.1 + ph);
-        if (k > 0.82) {
-          const r = k > 0.94 ? 2 : 1;
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(sx - r, sy, r * 2 + 1, 1);
-          ctx.fillRect(sx, sy - r, 1, r * 2 + 1);
-        }
-      }
-    }
-    // ornament: line + diamond
-    const oy = subY - 5;
-    const half = 34;
-    for (let x = -half; x <= half; x++) {
-      if (Math.abs(x) < 4) continue;
-      ctx.fillStyle = Math.abs(x) > half - 6 ? 'rgba(243,197,117,0.45)' : '#f3c575';
-      ctx.fillRect(TW / 2 + x, oy, 1, 1);
-    }
-    ctx.fillStyle = '#2b0f2e';
-    ctx.fillRect(TW / 2 - 3, oy - 3, 7, 7);
-    ctx.fillStyle = '#ffe58a';
-    ctx.fillRect(TW / 2 - 1, oy - 2, 3, 5);
-    ctx.fillRect(TW / 2 - 2, oy - 1, 5, 3);
-    ctx.fillStyle = '#fffbe6';
-    ctx.fillRect(TW / 2, oy - 1, 1, 1);
-
-    ctx.drawImage(subtitle.canvas, Math.round((TW - subtitle.w) / 2), subY + 1);
-  }
-
   function draw(t: number) {
-    if (heroesDrawn && !(mode === 'layers' && partySheet)) {
-      hctx.clearRect(0, 0, heroCanvas.width, heroCanvas.height);
-      heroesDrawn = false;
-    }
-    if (mode === 'wait') {
+    if (!art) {
       ctx.fillStyle = '#0b0a1f';
       ctx.fillRect(0, 0, TW, TH);
-    } else if (mode === 'layers') {
-      drawLayers(t);
-      drawPrompt(t, 176);
-    } else if (mode === 'art') {
-      ctx.drawImage(art!, 0, 0, TW, TH);
-      drawPrompt(t, 176);
-    } else {
-      drawScene(t);
-      drawLogo(t);
-      drawPrompt(t, 266);
+      return;
     }
-    if (bootArtShownAt() !== null && mode !== 'wait' && (partySettled || mode !== 'layers')) dropBootArt();
+    drawLayers(art, t);
+    drawPrompt(t, 176);
+    if (!bootArtDropped) { bootArtDropped = true; dropBootArt(); }
   }
 
   function frame(now: number) {
@@ -1170,10 +978,10 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   function dispose() {
     if (disposed) return;
     disposed = true;
+    dropBootArt();   // tapped before the art was in
     cancelAnimationFrame(raf);
     clearInterval(tick);
     clearTimeout(fadeTimer);
-    clearTimeout(waitTimer);
     window.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVisibility);
     ro?.disconnect();

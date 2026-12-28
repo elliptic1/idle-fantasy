@@ -1,4 +1,5 @@
-// Front-facing heroes (docs/art-style.md) for the title splash sheet (tools/hero-front-sheet.ts).
+// Front-facing heroes (docs/art-style.md), any job in any outfit: the proof sheets (tools/hero-front-sheet.ts,
+// tools/hero-outfit-sheet.ts). The title splash has its own, finer party (tools/splash-heroes.ts).
 // The Heroes screen, the Details page and the portraits draw the world's own hero up close instead
 // (ui/heroFigure.ts, 2026-12-27).
 //
@@ -10,7 +11,7 @@
 //
 // One renderer drives every job, head kind, body kind, grown-up (class-changed) height, armour
 // rank, dye and cloak, so any hero the game can show has a face. It is DOM-free (an RGBA buffer)
-// so tools/hero-front-sheet.ts can render the splash sheet and the proof sheet in Node.
+// so tools/hero-front-sheet.ts can render the proof sheet in Node.
 import type { JobLook } from './jobs/data';
 import { heroLook } from './outfit';
 import type { Dress } from './hero-hd';
