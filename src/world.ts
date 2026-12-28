@@ -287,6 +287,8 @@ const SEA_MARKS: ReadonlySet<string> = new Set([...SEA_KINDS, 'shard']);
 const SEA_VIEW = 170, SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'castle']), SEA_FINDS = new Set(['wreck', 'marvel', 'island', 'shard']);
 /** A Star Shard is picked up from a few steps off (Todd 2026-12-27: walked through, nothing happened). */
 const SHARD_REACH = 4;
+/** Places whose own inside claims them (claimInside), as a landmark's does: not towns and ports, claimed on arrival. */
+const CLAIM_INSIDE = new Set<string>(['castle', 'dungeon', 'ruins', 'tower', 'cave', 'volcano', 'wonder', 'wreck']);
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
@@ -546,6 +548,8 @@ interface Inside {
   life: Life | null;
   /** Inside a landmark (landmark-interior.ts): its aim reached (claimed); what claiming it this visit paid, for the moment outside. */
   hall: { done: boolean; reward?: string } | null;
+  /** A castle, dungeon, cave...: not claimed yet, what the party does in here claims it (claimInside). */
+  unclaimed: boolean;
 }
 /** What makes a town or castle visit lively (town-life.ts); rebuilt with each floor, nothing here is saved. */
 interface Life {
@@ -1103,6 +1107,7 @@ export class World {
         try {
           const out = walk(norm(inside.entry.p), tangent(norm(inside.entry.p), inside.entry.f), 2.5);
           this.jump(this.chart.blocked(out.p) ? norm(inside.entry.p) : out.p, tangent(norm(inside.entry.p), inside.entry.f));
+          if (inside.kind === 'castle' && !this.explorer.known(inside.id)) this.claimAgain(inside.id);
         } catch (err) { console.error('could not leave town', err); }
       } else {
         try {
@@ -3740,7 +3745,7 @@ export class World {
   }
   /** Claimed: in the journal, or (its oldest lines are dropped in a long game) its arrival marked as seen. */
   private hallClaimed(id: string) { return this.explorer.known(id) || arrivalSeen(this.game, id); }
-  private poiHall(id: string) { const q = this.walkChart.pois.find(x => x.id === id) ?? this.cavesNear().find(x => x.id === id); return !!q && !!this.hallAt(q); }
+  private poiHall(id: string) { const q = this.walkChart.pois.find(x => x.id === id) ?? this.cavesNear().find(x => x.id === id); return !!q && (CLAIM_INSIDE.has(q.kind) || !!this.hallAt(q)); }
 
   /**
    * At the door of a landmark with an inside, not claimed yet: the party goes in (what it does in there claims
@@ -3845,6 +3850,39 @@ export class World {
     this.claimHall(s);
   }
 
+  /**
+   * The party did what claims a castle, dungeon, cave, tower, ruins, volcano, wonder or wreck: an audience, a
+   * chest, the stairs down, a boss. It goes into the journal and pays its discovery, as it once did at the door.
+   */
+  private claimInside() {
+    const s = this.inside;
+    if (!s?.unclaimed) return;
+    s.unclaimed = false;
+    const q = s.poi;
+    if (!this.explorer.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: Date.now() })) return;
+    this.payClaim(q);
+    this.signals.save();
+  }
+
+  /** What claiming one of them pays, and says. (A ruined castle pays by its chests and boss only, as it always has.) */
+  private payClaim(q: { kind: string; name: string; region: number }) {
+    const g = this.game, castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
+    let detail = 'Ruined castle · on the Map now';
+    if (!castle) detail = `${World.KIND_LABEL[q.kind] ?? 'A place'} · discovery · ${xpFloatText(g, this.payFind(this.findShare(XP_MINUTES.discover)).xp, format)}`;
+    else if (!castle.ruined) {
+      const b = this.payFind(this.findShare(XP_MINUTES.first), 90);
+      detail = `Castle · ${xpFloatText(g, b.xp, format)}, +${format(b.gd)} gold · fast travel unlocked`;
+    }
+    this.signals.sound('region');
+    this.signals.toast({ title: `Discovered ${q.name}`, detail, tone: 'region' });
+  }
+
+  /** A visit cut short by the app going away, nothing claimed: it does not count as one, and the party goes back in. */
+  private claimAgain(id: string) {
+    delete this.explorer.found[id];
+    this.arrivedAt = { id, until: this.clock + DEST_GRACE };
+  }
+
   private checkPlaces() {
     // Passing over a place in the airship is not being there: places are found on foot or by ship (Todd 2026-12-27).
     if (this.flight) return;
@@ -3865,7 +3903,8 @@ export class World {
       // (A landmark to go into may have to wait at the door, for a foe to be fought or because it was left early:
       // the party is never held there for it.)
       if (this.hallAt(q) || !('cx' in q)) { if (!this.hallClaimed(q.id) && this.enterHall(q)) return; continue; }
-      if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
+      // (Nor is it at a castle's or dungeon's gate: those stay unrecorded until claimed inside.)
+      if (!this.explorer.known(q.id) && !CLAIM_INSIDE.has(q.kind)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
   }
@@ -4030,20 +4069,21 @@ export class World {
       case 'wreck': case 'dungeon': case 'castle': case 'wonder': case 'cave': case 'tower': case 'volcano': case 'ruins': {
         // Castles and dungeons are entered (design §2.10); so are caves, towers, volcanoes and ruins (rev 7).
         const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
-        ex.record(entry);
-        // First sight of a dungeon, cave, tower, ruins... is a discovery (castles pay their own visit below).
-        if (isNew && !castle) {
-          const b = burst(find(XP_MINUTES.discover));
-          this.signals.sound('region');
-          this.signals.toast({ title: `Discovered ${q.name}`, detail: `${World.KIND_LABEL[q.kind] ?? 'A place'} · discovery · ${xpFloatText(g, b.xp, format)}`, tone: 'region' });
-        }
-        if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
+        // Not claimed yet (Todd 2026-12-27): what the party does inside claims it (claimInside). One already
+        // cleared, whose line the journal has dropped, is not gone into again: it is noted down here.
+        const cleared = !!g.world!.interiors?.[q.id]?.b;
+        if (isNew && cleared) { ex.record(entry); this.payClaim(q); }
+        if (cleared) return;
+        // Left a moment ago: not straight back in, unless it is still to claim and the party is sent there again.
+        if (now - last < 10 * 60_000 && !(isNew && !dest?.hold && !this.hallLeft(q.id))) return;
         // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
-        if (this.foeHolds(q.id) || this.battle) return;
-        if (castle && !castle.ruined && now - last >= 30 * 60_000) {
-          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90, !isNew);
+        if (this.foeHolds(q.id) || this.battle) {
+          if (isNew && (!this.arrivedAt || this.clock >= this.arrivedAt.until)) this.arrivedAt = { id: q.id, until: this.clock + DEST_GRACE };
+          return;
+        }
+        if (!isNew && castle && !castle.ruined && now - last >= 30 * 60_000) {
+          burst(XP_MINUTES.rest, 90, true);
           this.namedPlace = q.id;
-          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `Castle · ${xpFloatText(g, b.xp, format)}, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         }
         ex.mark(q.id, now);
         this.enterInterior(q);
@@ -8248,6 +8288,7 @@ export class World {
       if (qv.done) { say('Safe roads, friends. Come back and tell me how it went!', 2.4); return true; }
       say(contactLine(qv.calls.find(c => c.story) ?? qv.calls[0], s.plan.name, h), 3.6);
       this.questReached();
+      this.claimInside();
     } else if (i === qv.local) say(this.localLine(npc), 3.6);
     else if (qv.extraRole === 'healer') {
       if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
@@ -8319,6 +8360,7 @@ export class World {
       quest: calls.length ? { calls, floor: -1, contact: -1, local: -1, extra: -1, extraRole: null, order: [], talked: [], done: false, only } : null,
       life: null,
       hall: plan.hall ? { done: claimed } : null,
+      unclaimed: !plan.hall && CLAIM_INSIDE.has(q.kind) && !this.explorer.known(q.id),
     };
     if (w.hall?.id === q.id && !w.hall.due) w.hall = undefined;   // taken up again
     if (this.arrivedAt?.id === q.id) this.arrivedAt = null;   // in: nothing left to keep in mind at its door
@@ -8434,6 +8476,7 @@ export class World {
     this.explorer.mark(s.poi.id, Date.now());
     const out = walk(s.entry.p, s.entry.f, 2.5);
     this.jump(this.chart.blocked(out.p) ? s.entry.p : out.p, s.entry.f);
+    if (s.unclaimed && away && s.fade?.kind !== 'out') this.claimAgain(s.poi.id);
     this.nextEnemy = this.clock + LULL_ARRIVE;
     this.manualUntil = 0;
     this.signals.save();
@@ -8511,7 +8554,7 @@ export class World {
     if (s.map.spots?.length) this.exploreTick();
     if (s.life && !this.battle) this.lifeTick(s, dt);
     // Failsafe (town fun): no town or castle visit outlasts its budget by more than 45 s, whatever happens inside.
-    if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax + 45 && !this.battle && this.shopHold <= 0) { this.leaveInterior(undefined, true); return; }
+    if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax + 45 && !this.battle && this.shopHold <= 0) { this.claimInside(); this.leaveInterior(undefined, true); return; }
     // A landmark: past its time the aim counts as reached and the party heads out, so nothing in there can keep it.
     if (s.hall && s.time > HALL_MAX + (s.quest ? QUEST_VISIT_MAX : 0) && !this.battle) { this.claimHall(s); this.leaveInterior(undefined, true); return; }
     if (this.battle) { this.fight(dt); return; }
@@ -8540,7 +8583,7 @@ export class World {
     }
     if (!s.goal) {
       s.goal = this.nextGoal();
-      if (!s.goal) { this.leaveInterior(); return; }
+      if (!s.goal) { this.claimInside(); this.leaveInterior(); return; }
       s.goalT = 0;
       if (s.squad) { s.route = []; s.squad.setGoal(s.map, s.goal.at, s.goal.kind === 'chest' || s.goal.kind === 'boss' || s.goal.kind === 'stop' ? 1 : 0); }
       else s.route = this.routeTo(s.goal);
@@ -8705,12 +8748,14 @@ export class World {
         prog.c[s.floor] = (prog.c[s.floor] ?? 0) | 1 << goal.index!;
         s.goal = null;
         this.interiorChest();
+        this.claimInside();
         break;
       }
       case 'mini': s.goal = null; this.interiorFight('mini'); break;
-      case 'down': s.goal = null; s.fade = { kind: 'stairs', t: 0 }; this.signals.sound('land'); break;
+      case 'down': this.claimInside(); s.goal = null; s.fade = { kind: 'stairs', t: 0 }; this.signals.sound('land'); break;
       case 'boss':
         s.goal = null;
+        this.claimInside();   // every floor explored, to the boss's door (it may be too strong for now)
         if (this.bossTooStrong()) return;
         s.atBoss = true; s.bossWait = 0;
         if (!s.bossSeen) {
@@ -8718,14 +8763,15 @@ export class World {
           this.signals.toast({ title: `${this.bossName()} waits beyond the door`, detail: `Tap to face it now, or the party goes in on its own in ${BOSS_AUTO} seconds.`, tone: 'boss' });
         }
         break;
-      case 'portal': this.leaveInterior(); break;
-      case 'exit': if (!this.keepFarewell()) this.leaveInterior(); break;
+      case 'portal': this.claimInside(); this.leaveInterior(); break;
+      case 'exit': if (!s.regroup) this.claimInside(); if (!this.keepFarewell()) this.leaveInterior(); break;
       case 'shelf': s.goal = null; s.reads?.shift(); this.readBook(goal.at); break;
       case 'spot': s.goal = null; s.wait = 1.4; s.advance = false; break;
       case 'stop': {
         const i = goal.index!;
         s.advance = i >= 0;
         this.castleStop(i >= 0 ? s.map.stops[i] : { at: goal.at, kind: 'talk', npc: -1 - i });
+        if (i >= 0 && ['ruler', 'treasury', 'crate'].includes(s.map.stops[i].kind)) this.claimInside();
         break;
       }
     }

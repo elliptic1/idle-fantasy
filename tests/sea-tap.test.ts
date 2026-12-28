@@ -65,7 +65,8 @@ test('a tapped sea landmark: the ship goes alongside, finds it, and sails on wit
       assert.equal(toasts.at(-1), `Sailing to ${unknownName(q.kind)}`);   // its name is learned on finding it
       let n = 0;
       for (; n < 1200 && !W.explorer.known(q.id) && !W.inside; n++) w.update(0.1, 0);
-      assert.ok(W.explorer.known(q.id), `${q.kind} ${q.name} found (${tiles(g.world!.p, q.p).toFixed(1)} tiles off)`);
+      // (A wreck is claimed by what the party does aboard it: here it only has to be gone into.)
+      assert.ok(W.explorer.known(q.id) || q.kind === 'wreck' && W.inside?.plan.id === q.id, `${q.kind} ${q.name} found (${tiles(g.world!.p, q.p).toFixed(1)} tiles off)`);
       if (!W.inside) {
         for (let k = 0; k < 5; k++) w.update(0.1, 0);
         assert.equal(W.seaMark, null, 'the errand is done');

@@ -350,7 +350,8 @@ test('ground tap in flight pauses for a walk, then boards for the original route
   assert.ok(save.airship);
   for (let i = 0; i < 120; i++) w.update(0.25, 0);
   assert.ok(save.airship && save.dest?.stop);
-  for (let i = 0; i < 600 && !save.flight; i++) w.update(0.25, 0);
+  // (Time for a cave or a landmark on the way back: the party goes inside those to claim them.)
+  for (let i = 0; i < 1600 && !save.flight; i++) w.update(0.25, 0);
   assert.ok(save.flight);
   assert.deepEqual(save.dest, onward);
 });

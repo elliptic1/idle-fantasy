@@ -53,6 +53,10 @@ const WIN_MARGIN = 0.85;
 const PASSIVE = new Set(['town', 'port', 'landmark', 'island', 'marvel', 'spring']);
 /** Interiors left as they are when the app closes (towns, castles, shrines: back outside on the next start). */
 const INSIDE_PASSIVE = new Set(['town', 'port', 'castle', 'shrine', 'landmark']);
+/** Places claimed by what the party does inside (world.ts CLAIM_INSIDE), about how long that takes, and what is said of it. */
+const ENTERED = new Set(['castle', 'dungeon', 'ruins', 'tower', 'cave', 'volcano', 'wonder', 'wreck']), VISIT_SECS = 60;
+const visited = (seed: number, q: { kind: string; name: string; region: number }) =>
+  q.kind === 'castle' && !castleOf(seed, q.region)?.ruined ? `Went inside ${q.name}: an audience with its ruler.` : `Went inside ${q.name}: explored its first rooms.`;
 export const FARM_WINDOW = 45 * 60_000;
 export const FARM_RADIUS = 300;
 
@@ -505,7 +509,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     out.arrived = d.name;
     const place = placeById(seed, d.id);
-    if (place) { if (ex.record({ id: place.id, kind: place.kind, name: place.name, region: place.region, p: place.p, at: now })) out.found.push(place.name); }
+    if (place && ex.record({ id: place.id, kind: place.kind, name: place.name, region: place.region, p: place.p, at: now })) {
+      out.found.push(place.name);
+      // A castle, dungeon, cave...: claimed by a visit inside (Todd 2026-12-27; live: world.ts claimInside), which takes its time.
+      if (ENTERED.has(place.kind)) { t += VISIT_SECS; note(visited(seed, place)); }
+    }
     // A chained walk (the main story, design §12.2) carries straight on to the next place.
     const next = d.then?.[0];
     if (d.story) { (w.reached ??= []).push(d.id); if (w.reached.length > 20) w.reached.splice(0, w.reached.length - 20); }
@@ -881,7 +889,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       if ((q.kind === 'town' || q.kind === 'port' || q.kind === 'castle') && off < 40) {
         if (!ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) continue;
         out.found.push(q.name);
-        note(`Passed through ${q.name}.`);
+        if (q.kind === 'castle') { t += VISIT_SECS; note(visited(seed, q)); } else note(`Passed through ${q.name}.`);
         if (rumoursHeard < RUMOURS_AWAY && (q.kind !== 'castle')) {
           const r = pickRumour(seed, q.p, id => ex.knows(id), ihash(seed, q.n, Math.floor(now / 86_400_000)));
           if (r && ex.addRumour(r.id)) { rumoursHeard++; note(`In ${q.name}, heard of ${r.name}.`); }
