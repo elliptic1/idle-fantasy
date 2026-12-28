@@ -2,7 +2,8 @@
 // the armor and the weapon and the helmet on them"). The hero faces us wearing what they have equipped,
 // drawn by heroFigure.ts, then scaled in half steps
 // (whole ones made one hero half the size of the next). Each item has a tag (gearDollView.ts) tied by a line to where it is worn; tapping the
-// tag or the item on the hero picks it, and a change to an item flashes there.
+// tag or the item on the hero picks it, and a change to an item flashes there. "Upgrade best" puts a
+// spotlight on the item it is about to change.
 import type { Game } from '../economy';
 import { hdOffGrip, hdGrip, POSE } from '../hero-hd';
 import { jobOf } from '../jobs/data';
@@ -30,7 +31,8 @@ export function wornAt(spot: DollSpot, adult: boolean): { x: number; y: number; 
   }
 }
 
-export interface StageTag { spot: DollSpot; el: HTMLElement }
+/** `since`: when the spotlight on this item started (performance.now()), so a re-render carries on with it. */
+export interface StageTag { spot: DollSpot; el: HTMLElement; since?: number }
 
 /** Fill `stage` with hero `i`; the tags are placed beside the items they name. */
 export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag[], pick: (tag: number) => void) {
@@ -49,7 +51,7 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
   const px = art.getContext('2d')!.getImageData(0, 0, art.width, art.height).data;
   for (let y = 0; y < art.height; y++) for (let x = 0; x < art.width; x++) if (px[(y * art.width + x) * 4 + 3] > 8) { x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); }
 
-  let k = 1, lw = 1, lh = 1, ox = 0, oy = 0, dpr = 1, back = mk(1, 1), laid = '';
+  let k = 1, lw = 1, lh = 1, ox = 0, oy = 0, dpr = 1, back = mk(1, 1), shade = mk(1, 1), laid = '';
   const layout = () => {
     const w = stage.clientWidth, h = stage.clientHeight;
     dpr = Math.max(1, window.devicePixelRatio || 1);
@@ -64,7 +66,7 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
     ox = cx - FX * RES;
     const floor = lh - Math.max(5, Math.round((canvas.height / k - 34 * dpr / k - heroH) * 0.45));
     oy = floor - FY * RES;
-    back = mk(lw, lh);
+    back = mk(lw, lh); shade = mk(lw, lh);
     paintBackdrop(back.getContext('2d')!, lw, lh, cx, floor, 24 * RES, jobOf(job).color);
     // Tags: the weapon's on the left edge, the others down the right one, level with their item.
     let lastY = -99;
@@ -88,6 +90,33 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
     flashes.push({ n, t0: performance.now(), a, sparks: sparks && !still ? sparkBurst(18, spots[n].r * RES, spots[n].r * RES, ['#fff1a0', '#ffd34a', '#ffffff'], n + 1) : [] });
   };
 
+  /** The item in the spotlight: its tag is `up-next`, and `changed` too once it wears its new look. */
+  const litTag = () => tags.findIndex(t => t.el.classList.contains('up-next'));
+  const changed = (n: number) => n >= 0 && tags[n].el.classList.contains('changed');
+  /** Darken all but item n: a gold ring closes in on it, then pulses; once it changed, no ring. Returns the lit radius. */
+  const spotlight = (v: CanvasRenderingContext2D, n: number, now: number) => {
+    const s = spots[n], done = changed(n), t = done || still ? Infinity : Math.max(0, now - (tags[n].since ?? 0));
+    const far = Math.max(0, 1 - t / 380), pulse = Number.isFinite(t) && !far && Math.floor(t / 130) % 2 ? 2 : 0;
+    const r = s.r * RES * 1.25 + lh * 0.5 * far * far + pulse;
+    const c = shade.getContext('2d')!, cx = Math.round(ox + (FX + s.x) * RES), cy = Math.round(oy + (FY + s.y) * RES);
+    // Row by row, so the circle keeps hard pixel edges.
+    const disc = (rad: number, color = '') => {
+      c.fillStyle = color || '#000';
+      for (let y = -Math.floor(rad); y <= rad; y++) {
+        const w = Math.floor(Math.sqrt(rad * rad - y * y));
+        if (color) c.fillRect(cx - w, cy + y, 2 * w + 1, 1); else c.clearRect(cx - w, cy + y, 2 * w + 1, 1);
+      }
+    };
+    c.clearRect(0, 0, lw, lh);
+    c.fillStyle = '#05060fc8'; c.fillRect(0, 0, lw, lh);
+    if (!done) { disc(r + 5, '#10121e'); disc(r + 3, '#ffd04a'); }
+    disc(r);
+    v.globalAlpha = Math.min(1, t / 150);
+    v.drawImage(shade, 0, 0);
+    v.globalAlpha = 1;
+    return r;
+  };
+
   const paint = (now: number) => {
     const v = canvas.getContext('2d')!;
     v.setTransform(1, 0, 0, 1, 0, 0);
@@ -96,6 +125,7 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
     v.setTransform(k, 0, 0, k, 0, 0);
     v.drawImage(back, 0, 0);
     v.drawImage(art, ox, oy);
+    const lit = litTag(), litR = lit >= 0 ? spotlight(v, lit, now) : 0;
     for (const f of flashes) {
       // The item's part of the hero washes to white-gold and fades.
       const t = now - f.t0, s = spots[f.n], w = wash.getContext('2d')!, cx = (FX + s.x) * RES, cy = (FY + s.y) * RES;
@@ -117,12 +147,14 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
       }
       v.globalAlpha = 1;
     }
-    // A line from each tag to its item.
+    // A line from each tag to its item (in the spotlight: to the ring's edge, the others faint).
     v.setTransform(1, 0, 0, 1, 0, 0);
     tags.forEach(({ el, spot }, n) => {
       const s = spots[n], left = spot === 'weapon', on = el.classList.contains('on');
-      const tx = (ox + (FX + s.x + (s.pin ?? 0)) * RES) * k, ty = (oy + (FY + s.y) * RES) * k;
+      let tx = (ox + (FX + s.x + (n === lit ? 0 : s.pin ?? 0)) * RES) * k, ty = (oy + (FY + s.y) * RES) * k;
       const fx = (left ? el.offsetLeft + el.offsetWidth : el.offsetLeft) * dpr, fy = (el.offsetTop + el.offsetHeight / 2) * dpr;
+      if (n === lit) { const q = Math.max(0, 1 - (litR + 4) * k / Math.hypot(tx - fx, ty - fy)); tx = fx + (tx - fx) * q; ty = fy + (ty - fy) * q; }
+      v.globalAlpha = lit >= 0 && n !== lit ? 0.25 : 1;
       const d = 3 * dpr;
       for (const [c, w] of [['#10121e', 4], [on ? '#ffd04a' : '#ffffffa0', 2]] as const) {
         v.strokeStyle = v.fillStyle = c; v.lineWidth = w * dpr;
@@ -150,9 +182,9 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
     requestAnimationFrame(tick);
     const resized = layout();
     tags.forEach(({ el }, n) => { if (!forged.has(n) && el.classList.contains('just-forged')) { forged.add(n); flash(n, 0.95, true); } });
-    const busy = flashes.length > 0;
+    const lit = litTag(), busy = flashes.length > 0 || (lit >= 0 && !still && !changed(lit));
     for (let n = flashes.length - 1; n >= 0; n--) if (now - flashes[n].t0 > (flashes[n].sparks.length ? 950 : FLASH)) flashes.splice(n, 1);
-    const frame = still ? 0 : Math.floor(now / 600) % 4, state = `${frame}|${tags.findIndex(t => t.el.classList.contains('on'))}`;
+    const frame = still ? 0 : Math.floor(now / 600) % 4, state = `${frame}|${tags.findIndex(t => t.el.classList.contains('on'))}|${lit}${changed(lit)}`;
     if (state === shown && !resized && !busy) return;
     if (state !== shown) drawHero(frame);
     shown = state;

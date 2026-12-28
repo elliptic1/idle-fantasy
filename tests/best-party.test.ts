@@ -56,6 +56,27 @@ test('applying a step twice (or the whole run twice) never equips or buys twice'
   assert.equal(JSON.stringify(g), done, 'items are not duplicated, gold is not spent twice');
 });
 
+test('item by item gives the same gear and gold as hero by hero', () => {
+  for (const first of [0, 1, 2, 3]) {
+    const want = richGame(), got = richGame();
+    for (const step of E.planBestParty(want, first)) E.applyBestStep(want, step);
+    for (const item of E.planBestParty(got, first).flatMap(E.bestItems)) E.applyBestStep(got, item);
+    assert.deepEqual(got.gear, want.gear, 'starting at hero ' + first);
+    assert.deepEqual(got.stash, want.stash);
+    assert.equal(got.gold, want.gold);
+  }
+});
+
+test('a step splits into one item per row that changes, in row order; found and levelled is one item', () => {
+  const step = { hero: 1, equips: [5, 3], levels: [{ slot: 4, to: 6 }, { slot: 5, to: 9 }] };
+  assert.deepEqual(E.bestItems(step), [
+    { hero: 1, equips: [3], levels: [] },
+    { hero: 1, equips: [], levels: [{ slot: 4, to: 6 }] },
+    { hero: 1, equips: [5], levels: [{ slot: 5, to: 9 }] },
+  ]);
+  assert.deepEqual(E.bestItems({ hero: 2, equips: [], levels: [] }), []);
+});
+
 test('a hero with nothing to equip or buy gets an empty step ("Already best")', () => {
   const g = E.newGame(0, 7);
   g.gold = 0;

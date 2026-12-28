@@ -9,6 +9,16 @@ import { dollSlots, type DollSlot } from './gearDoll';
 import { heroStage } from './heroStage';
 import type { Game } from '../economy';
 
+/** An item as it looks at one moment (its picture is a copy). */
+export interface ItemLook { picture: HTMLCanvasElement; name: string; color: string; tier: number; level: number }
+/** The item "Upgrade best" is on: about to change (no `after` yet), or just changed. */
+export interface Reveal { row: number; before: ItemLook; after?: ItemLook; since: number }
+/** "T3 · Lv 12" before the change, "Lv 12 → Lv 18" (with the tiers if the tier changed) after it. */
+export function revealText({ before: b, after: a }: Reveal) {
+  if (!a) return `T${b.tier} · Lv ${b.level}`;
+  return a.tier === b.tier ? `Lv ${b.level} → Lv ${a.level}` : `T${b.tier} Lv ${b.level} → T${a.tier} Lv ${a.level}`;
+}
+
 export interface GearDollDeps {
   game: Game;
   heroName: (hero: number) => string;
@@ -23,6 +33,8 @@ export interface GearDollDeps {
   upgrade: (row: number) => void;
   equip: (row: number) => void;
   detail: (row: number) => void;
+  /** Set while "Upgrade best" plays: the hero, the picked item, the spotlight and the bar follow it. */
+  reveal: () => Reveal | null;
 }
 
 let current = 0;
@@ -72,9 +84,22 @@ function barEl(s: DollSlot, d: GearDollDeps) {
   return bar;
 }
 
+/** The bar during "Upgrade best": the item's old look, then its new one beside it. The button stays, unseen, to keep the bar's height. */
+function revealBar(bar: HTMLElement, r: Reveal) {
+  const look = r.after ?? r.before, info = el('div', 'doll-info'), words = el('span', 'doll-words');
+  info.style.setProperty('--rar', look.color);
+  words.append(el('strong', '', look.name), el('small', '', revealText(r)));
+  r.after?.picture.classList.add('doll-new');
+  info.append(r.before.picture, el('span', 'doll-to', '→'), r.after?.picture ?? el('span', 'gear doll-empty'), words);
+  bar.classList.add('reveal');
+  bar.firstElementChild!.replaceWith(info);
+  return bar;
+}
+
 /** Hero tabs, the big hero with their gear, the picked item and the hero's numbers. Re-call to refresh. */
 export function gearDoll(d: GearDollDeps, hero = current): HTMLElement {
-  const g = d.game;
+  const g = d.game, reveal = d.reveal();
+  if (reveal) { hero = Math.floor(reveal.row / 3); picked = reveal.row % 3; }
   current = Math.max(0, Math.min(g.heroes.length - 1, hero));
   const wrap = el('section', 'doll-wrap');
   const tabs = el('div', 'doll-tabs');
@@ -95,6 +120,7 @@ export function gearDoll(d: GearDollDeps, hero = current): HTMLElement {
   doll.setAttribute('aria-label', `${d.heroName(current)}'s gear`);
   const slots = dollSlots(g, current);
   let bar = barEl(slots[picked], d);
+  if (reveal) revealBar(bar, reveal);
   const show = () => tags.forEach((t, k) => { t.classList.toggle('on', k === picked); t.setAttribute('aria-pressed', String(k === picked)); });
   const pick = (k: number) => {
     picked = k;
@@ -106,8 +132,9 @@ export function gearDoll(d: GearDollDeps, hero = current): HTMLElement {
   };
   const tags = slots.map((s, k) => tagEl(s, d, () => pick(k)));
   show();
+  if (reveal) tags[picked].classList.add('up-next', ...(reveal.after ? ['changed'] : []));
   doll.append(d.banner(current), ...tags);
-  const stage = heroStage(doll, g, current, slots.map((s, k) => ({ spot: s.spot, el: tags[k] })), pick);
+  const stage = heroStage(doll, g, current, slots.map((s, k) => ({ spot: s.spot, el: tags[k], since: reveal?.since })), pick);
 
   // Swipe to switch heroes (a clear horizontal drag; taps still reach the items).
   let x0 = 0, y0 = 0, down = false;

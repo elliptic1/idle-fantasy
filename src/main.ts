@@ -72,10 +72,10 @@ import { heroCardModel, heroXp } from './ui/heroCards';
 import { heroBanner, heroCard, setXpMeter } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
 import { foundCards, statDeltas } from './ui/foundGear';
-import { applyBestStep, partyLevel, planBestParty } from './economy';
+import { applyBestStep, bestItems, partyLevel, planBestParty } from './economy';
 import { foundGear, statPop, type FoundGearDeps } from './ui/foundGearView';
 import { rarityOf } from './treasure';
-import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
+import { dollHero, gearDoll, revealText, type GearDollDeps, type ItemLook, type Reveal } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
 import { gearDetails } from './ui/gearDetails';
 import { gearDetailsView } from './ui/gearDetailsView';
@@ -1061,8 +1061,11 @@ function dollDeps(): GearDollDeps {
     upgrade: upgradeRow,
     equip: equipRow,
     detail: gearDetail,
+    reveal: () => bestReveal,
   };
 }
+/** Gear row i as it looks now ("Upgrade best" shows it beside the new look). */
+const itemLook = (i: number): ItemLook => ({ picture: gearPicture(i), name: gearName(i), color: rarityOf(game.gear[i].tier).color, tier: game.gear[i].tier, level: game.gear[i].level });
 
 /** Re-render the doll in place (keeps the scroll), flashing the slot that changed. */
 function redrawDoll(changed?: number) {
@@ -1164,7 +1167,10 @@ function updateGear() {
 // ---- "Upgrade best" as a visible run across the party (Todd, 2026-12-12) -----------------------
 /** Set while the run plays; a tap anywhere sets skip (the rest finishes at once, nothing is lost). */
 let bestRun: { skip: boolean; wake: (() => void) | null } | null = null;
-const BEST_FLASH_MS = 700, BEST_SAME_MS = 350, BEST_PAGE_MS = 250;
+/** The item the run is showing (every re-render of the doll keeps its spotlight and before/after bar). */
+let bestReveal: Reveal | null = null;
+/** Cue (the old look) and hold (the new one) per item; the shorter ones when more than BEST_MANY items change. */
+const BEST_CUE_MS = [800, 600], BEST_HOLD_MS = [900, 650], BEST_MANY = 6, BEST_SAME_MS = 350, BEST_PAGE_MS = 250;
 const bestWait = (run: NonNullable<typeof bestRun>, ms: number) => run.skip ? Promise.resolve() : new Promise<void>(res => {
   const t = setTimeout(res, ms);
   run.wake = () => { clearTimeout(t); res(); };
@@ -1182,10 +1188,12 @@ function refreshFound() {
 }
 
 /**
- * Starting on the hero shown, equip their found gear and buy their best upgrades with a short flash on
- * the slots that changed, page to the next hero, and so on through the party; it stays on the last
- * one. A hero with nothing to do gets an "Already best" note for a moment. Each step is the plain
- * economy step (planBestParty / applyBestStep), so the total is what Upgrade best always gave.
+ * Starting on the hero shown, one item at a time: a spotlight closes in on the item while it still has
+ * its old look (the bar shows that look beside an empty frame), then it is equipped and levelled, flashes,
+ * and the bar holds old and new side by side. Then the hero's next item, the next hero, and so on through
+ * the party; it stays on the last one. A hero with nothing to do gets an "Already best" note for a moment.
+ * A tap or leaving the screen does the rest at once. Each item is the plain economy step (planBestParty /
+ * bestItems / applyBestStep), so the total is what Upgrade best always gave.
  */
 async function runBestParty() {
   if (bestRun) return;
@@ -1215,37 +1223,54 @@ async function runBestParty() {
   document.querySelector('.doll-wrap')?.before(note);
   try {
     let paged = false;
+    // False once they tapped or left the screen: the rest is done without the show.
+    const watching = () => { if (panel !== 'heroes' || !sheet.open) run.skip = true; return !run.skip; };
+    const quick = steps.flatMap(bestItems).length > BEST_MANY ? 1 : 0;
     for (const step of steps) {
-      if (panel !== 'heroes' || !sheet.open) run.skip = true;   // they left the screen: finish quietly
-      const hero = step.hero, name = heroNames[hero], did = step.equips.length + step.levels.length > 0;
-      if (!run.skip) {
-        if (paged) { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero)); updateGear(); await bestWait(run, BEST_PAGE_MS); }
-        note.textContent = did ? name + ': equipping the best gear…' : name + ': already best';
-        note.classList.toggle('same', !did);
+      const hero = step.hero, name = heroNames[hero], items = bestItems(step);
+      if (watching() && paged) {
+        bestReveal = null;
+        document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero));
+        updateGear();
+        await bestWait(run, BEST_PAGE_MS);
       }
       paged = true;
-      const gs0 = tele.gearScore(game), gold0 = game.gold;
-      const r = applyBestStep(game, step);
-      for (const i of r.equipped) tele.equip(game, i, gs0, 'manual');
-      if (r.upgrades) tele.gearUpgrade(game, null, gold0 - game.gold, r.upgrades, 'best');
-      spentTotal += r.spent; upgradesTotal += r.upgrades; equippedTotal += r.equipped.length;
-      if (run.skip) continue;
-      if (did) {
+      if (!items.length && watching()) {
+        note.textContent = name + ': already best';
+        note.classList.add('same');
+        await bestWait(run, BEST_SAME_MS);
+      }
+      let spent = 0, upgrades = 0;
+      for (const it of items) {
+        const row = it.equips[0] ?? it.levels[0].slot;
+        let reveal: Reveal | null = null;
+        if (watching()) {
+          bestReveal = reveal = { row, before: itemLook(row), since: performance.now() };
+          redrawDoll();
+          note.textContent = `${name}: ${reveal.before.name}…`;
+          note.classList.remove('same');
+          await bestWait(run, BEST_CUE_MS[quick]);
+        }
+        const gs0 = tele.gearScore(game), r = applyBestStep(game, it);
+        for (const i of r.equipped) tele.equip(game, i, gs0, 'manual');
+        spent += r.spent; upgrades += r.upgrades; equippedTotal += r.equipped.length;
+        if (!watching() || !reveal) continue;
+        reveal.after = itemLook(row);
         save();
         refreshHud();
         refreshFound();
-        document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero));
-        for (const i of [...step.equips, ...step.levels.map(l => l.slot)]) document.getElementById('row-' + i)?.classList.add('just-forged');
-        const bits = [r.equipped.length ? r.equipped.length + ' equipped' : '', r.upgrades ? r.upgrades + (r.upgrades > 1 ? ' upgrades' : ' upgrade') : ''].filter(Boolean);
-        note.textContent = name + ': ' + bits.join(', ');
+        redrawDoll(row);
+        note.textContent = `${name}: ${revealText(reveal)}`;   // the bar names the item
         sfx(r.equipped.length ? 'loot' : 'upgrade');
-        updateGear();
-        await bestWait(run, BEST_FLASH_MS);
-      } else await bestWait(run, BEST_SAME_MS);
+        await bestWait(run, BEST_HOLD_MS[quick]);
+      }
+      if (upgrades) tele.gearUpgrade(game, null, spent, upgrades, 'best');
+      spentTotal += spent; upgradesTotal += upgrades;
     }
   } finally {
     document.removeEventListener('pointerdown', onDown, true);
     bestRun = null;
+    bestReveal = null;
     note.remove();
     save();
     refreshHud();
@@ -1260,6 +1285,7 @@ async function runBestParty() {
 
 /** Heroes and their gear on one screen (Todd 2026-12-27): pick a hero, see their stats, upgrade what they wear. */
 function showHeroes() {
+  const note = document.querySelector('.best-note');   // a job unlocked while "Upgrade best" plays redraws the screen: its caption stays
   showSheet('heroes', 'Heroes');
   const top = poolBar('pool-gold', 'gold');
   const best = button('Upgrade best', 'gold-button small', () => { void runBestParty(); });
@@ -1269,6 +1295,7 @@ function showHeroes() {
   content.append(top);
   const foundSec = foundGear(foundDeps());   // 2026-12-12: one card per found item (what, who, stat changes)
   if (foundSec) content.append(foundSec);
+  if (note) content.append(note);
   content.append(gearDoll(dollDeps()));   // one hero at a time, big, with the gear where it is worn
   // Star Shards, class change and the "?" about levels and jobs. The first chip says how much the lands
   // here still teach (Todd 2026-12-11: no level cap, a falloff).

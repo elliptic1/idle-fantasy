@@ -1004,6 +1004,12 @@ export function planBestParty(g: Game, first = 0): BestStep[] {
     };
   });
 }
+/** A hero's step split into one step per item that changes, in row order (weapon, armor, trinket); found and levelled is one item. */
+export function bestItems(step: BestStep): BestStep[] {
+  return [0, 1, 2].map(j => step.hero * 3 + j)
+    .map(i => ({ hero: step.hero, equips: step.equips.filter(e => e === i), levels: step.levels.filter(l => l.slot === i) }))
+    .filter(s => s.equips.length || s.levels.length);
+}
 /** Do one hero's step for real. Safe to repeat: a second call finds nothing left to equip or buy. */
 export function applyBestStep(g: Game, step: BestStep) {
   const equipped: number[] = [];

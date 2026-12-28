@@ -976,6 +976,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 .doll-slot.on { border-color: var(--gold); background: #5a4a14f0; }
 .doll-slot:focus-visible, .doll-info:focus-visible, .hc-more:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
 .doll-slot.just-forged { box-shadow: 0 0 0 calc(2 * var(--px)) var(--gold); }
+/* "Upgrade best" is on one item: the other tags step back with the dimmed stage (heroStage.ts). */
+.doll-hero:has(.up-next) .doll-slot:not(.up-next) { opacity: .35; }
 /* The picked item: its name opens the details, the button upgrades it. */
 .doll-bar { display: flex; align-items: stretch; gap: calc(2 * var(--px)); margin: calc(2 * var(--px)) 0; }
 .doll-info {
@@ -989,6 +991,15 @@ strong.tappable:hover { color: var(--gold-hi); }
 .doll-btn { flex: none; display: grid; justify-items: center; align-content: center; min-width: 88px; min-height: 48px; padding: 0 calc(2 * var(--px)); white-space: nowrap; }
 .doll-cost { display: inline-flex; align-items: center; gap: var(--px); font-size: var(--fs-xs); }
 .doll-cost .px-icon { width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+/* "Upgrade best": old look → new look. The unseen button keeps the bar's height, so the hero never resizes. */
+.doll-bar.reveal .doll-info { cursor: default; }
+.doll-bar.reveal .doll-words small { color: var(--gold-hi); overflow: hidden; text-overflow: ellipsis; }
+.doll-bar.reveal .doll-btn { visibility: hidden; overflow: hidden; width: 0; min-width: 0; padding-inline: 0; border-inline: 0; margin-left: calc(-2 * var(--px)); }
+.doll-to { flex: none; font: 700 var(--fs-m)/1 var(--font); color: var(--gold); }
+.doll-info .doll-empty { border: var(--px) dashed var(--gold); background: none; box-shadow: none; }
+.doll-hero:has(.just-forged) + .doll-bar .doll-new { animation: doll-pop .35s steps(6); }
+@keyframes doll-pop { from { transform: scale(.4); } 55% { transform: scale(1.2); } }
+@media (prefers-reduced-motion: reduce) { .doll-hero:has(.just-forged) + .doll-bar .doll-new { animation: none; } }
 .gear-detail .gd-top { display: flex; gap: calc(4 * var(--px)); align-items: center; margin-bottom: calc(3 * var(--px)); }
 .gear-detail .gd-top .gear { flex: none; width: calc(32 * var(--px)); height: calc(32 * var(--px)); border: var(--px) solid var(--ink); }
 .gear-detail .gd-words { display: grid; gap: var(--px); min-width: 0; }
@@ -1110,9 +1121,11 @@ body.map-leaving #sheet, body.map-leaving .scrim { opacity: 0; transition: opaci
   35% { transform: scale(1); } 75% { opacity: 1; } 100% { transform: translateY(calc(-8 * var(--px))); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .fg-pop .fg-stat { animation: none; } }
 
-/* "Upgrade best" run: a one-line note above the doll naming who is being done (main.ts runBestParty). */
+/* "Upgrade best" run: a one-line note above the doll naming who and what is being done (main.ts runBestParty).
+   The found-gear cards wait out of sight, so the hero does not grow as they are used up. */
+#sheet-content:has(> .best-note) > .found-gear { display: none; }
 .best-note { margin: 0 0 calc(2 * var(--px)); padding: calc(1.5 * var(--px)) calc(2 * var(--px)); border: var(--px) solid var(--gold); background: #ffd04a22;
-  font: 700 var(--fs-s)/1.15 var(--font); color: var(--gold-hi); text-align: center; }
+  font: 700 var(--fs-s)/1.15 var(--font); color: var(--gold-hi); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .best-note.same { border-color: var(--ink); background: #00000038; color: var(--text-dim); }
 
 /* In-game Update pill (Todd 2026-12-12, Play in-app updates): a small gold pill just under the HUD,
