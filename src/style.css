@@ -247,8 +247,20 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .tools-toggle[aria-expanded="true"], .hud-tool:active, #peaceful-view[aria-pressed="true"] { background: var(--win-gold); }
 .tools-toggle.got { animation: talk-got .45s ease-out; }
 @keyframes talk-got { 30% { transform: scale(1.25); } }
-/* The list and the volume sliders drop from ⋯; a short screen scrolls them. */
-.tools-list, .audio-mixer { position: absolute; top: calc(100% + 2 * var(--px)); right: calc(-3 * var(--px)); pointer-events: auto; }
+/* Note to the developer (src/ui/devNote.ts, internal testing only): a button under ⋯, and its window at the top of
+   the screen so the keyboard does not cover it. */
+#dev-note { border-top: 1px solid rgba(255, 255, 255, .16); }
+#dev-note::after { top: 0; }
+.px-modal-back:has(> .dev-note) { place-items: start center; }
+.dev-note textarea {
+  display: block; box-sizing: border-box; width: 100%; resize: none; padding: calc(2 * var(--px)) calc(3 * var(--px));
+  border: var(--px) solid var(--ink); border-radius: 0; background: var(--row); color: var(--text);
+  font: 400 var(--fs-s)/1.35 var(--font); user-select: text; -webkit-user-select: text;
+}
+.dev-note [role="status"] { min-height: 1.4em; margin: calc(2 * var(--px)) 0; }
+.dev-note .px-modal-body .px-btn { width: 100%; }
+/* The list and the volume sliders drop from ⋯ (40px tall), over the note button; a short screen scrolls them. */
+.tools-list, .audio-mixer { position: absolute; top: calc(40px + 2 * var(--px)); right: calc(-3 * var(--px)); pointer-events: auto; }
 .tools-list { width: 178px; }
 .hud-tool { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: calc(3 * var(--px)); width: 100%; min-height: 44px; padding: 0 calc(3 * var(--px)); text-align: left; font: 700 var(--fs-s)/1.2 var(--font); }
 .hud-tool > :first-child { justify-self: center; color: #aab4dc; }

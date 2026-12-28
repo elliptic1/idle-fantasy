@@ -1,0 +1,14 @@
+[Unit]
+Description=Idle Fantasy dev notes (notes from the game start T3 Code threads)
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.local/share/if-dev-notes/server.py
+Environment=PATH=%h/.t3/bin:%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=5
+KillMode=mixed
+# A launch in progress may take about two minutes to finish.
+TimeoutStopSec=150
+
+[Install]
+WantedBy=default.target

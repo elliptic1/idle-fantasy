@@ -105,6 +105,8 @@ jobs:
         env:
           VITE_ANALYTICS: '1'
           VITE_PLAY_GAMES: '1'
+          # Internal testing only: the developer-note button. A secret, since the repo is public.
+          VITE_DEV_NOTES_URL: ${{ needs.version.outputs.channel == 'internal' && secrets.DEV_NOTES_URL || '' }}
         run: |
           npm ci
           npm run build
@@ -155,6 +157,8 @@ jobs:
       - name: Web build and Capacitor sync
         env:
           VITE_PLAY_GAMES: '1'
+          # Internal testing only: the developer-note button. A secret, since the repo is public.
+          VITE_DEV_NOTES_URL: ${{ needs.version.outputs.channel == 'internal' && secrets.DEV_NOTES_URL || '' }}
         run: |
           npm ci
           npm run build

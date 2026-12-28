@@ -3089,6 +3089,14 @@ canvas.addEventListener('wheel', e => { if (world.interior) return; e.preventDef
 
 // The HUD tools (src/ui/hudTools.ts): a list behind the ⋯ button. The talk log: who the party talked to, newest first.
 initToolMenu(byId('tools-toggle'), byId('tools-list'), canvas);
+// Internal testing only (release.yml): with no URL at build time the button and its code are compiled out.
+const DEV_NOTES_URL = import.meta.env.VITE_DEV_NOTES_URL;
+if (DEV_NOTES_URL) void import('./ui/devNote').then(m => m.initDevNote(DEV_NOTES_URL, byId('tools-toggle'), {
+  notify: showNotice,
+  context: () => ({ version: appVersionLabel, platform: Capacitor.getPlatform(), place: world.placeName, level: displayLevel(world.placeLevel) }),
+  modal: PixelModal,
+  onTap: () => sfx('select'),
+}));
 byId('talk-log').addEventListener('click', () => { sfx('select'); showTalkLog(); });
 // [share] one tap: an X post about what just happened, with the world as it looks now (share.ts).
 /** The world canvas (2D, keeps its last whole frame between draws) as a PNG, upscaled by a whole number. */
@@ -3162,11 +3170,11 @@ const zoomBar = initZoomSlider({ track: byId('zoom-track'), thumb: byId('zoom-kn
   step: dir => { sfx('select'); world.zoomTo(zoomStep(world.zoomPlace, dir)); },
 });
 let lookFight = false, zoomPlacedAt = 0;
-/** Between the ⋯ button and whatever stands above the tab bar now (the steering chip, Enter). */
+/** Between the HUD tools' buttons and whatever stands above the tab bar now (the steering chip, Enter). */
 function placeZoom() {
   zoomPlacedAt = performance.now();
   const box = root.getBoundingClientRect();
-  const { top, height } = fitSlider(box.height, byId('tools-toggle').getBoundingClientRect().bottom - box.top + 12, footer.getBoundingClientRect().top - box.top - 8);
+  const { top, height } = fitSlider(box.height, root.querySelector('.hud-tools > button:last-of-type')!.getBoundingClientRect().bottom - box.top + 12, footer.getBoundingClientRect().top - box.top - 8);
   zoomSlider.style.setProperty('--zoom-top', `${top}px`);
   zoomSlider.style.setProperty('--zoom-h', `${height}px`);
 }
