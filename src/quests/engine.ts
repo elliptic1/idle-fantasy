@@ -6,7 +6,7 @@ import { PLATEAU_SHARE, armoryVisited, capOneOff, foeLevel, gapShare, moduleStat
 import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
 import { baseTerrain, danger, elevation, pinLandmarks, planet } from '../bigworld/gen';
 import { waterKindAt } from '../bigworld/water';
-import { placeById } from '../bigworld/places';
+import { placeById, STARFORGE_ID, STARFORGE_NAME } from '../bigworld/places';
 import { legStops, storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
 import { ERRANDS, errandId, errandTown, MAKERS, migrateVehicles, vehicleQuests, vehicleStepLabel } from '../bigworld/vehicle-quests';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
@@ -164,6 +164,13 @@ function cleanQuest(q: unknown): Quest | null {
   x.type = typeof x.type === 'string' ? x.type : x.source;
   x.title = typeof x.title === 'string' ? x.title : 'Quest';
   x.blurb = typeof x.blurb === 'string' ? x.blurb : '';
+  // Refresh the route guidance for saves that already started the final quest.
+  if (x.source === 'story' && x.id === 'main:9') {
+    const story = mainQuest(9)!;
+    x.blurb = story.blurb;
+    const approach = x.steps.find(o => o.kind === 'reach' && o.targetId === STARFORGE_ID);
+    if (approach) approach.label = story.steps.find(o => o.role === 'site')!.label.replace('{site}', STARFORGE_NAME);
+  }
   x.reward = x.reward && typeof x.reward === 'object' ? x.reward : { xpMin: 1, goldMin: 1 };
   x.reward.xpMin = isNum(x.reward.xpMin) ? x.reward.xpMin : 1;
   x.reward.goldMin = isNum(x.reward.goldMin) ? x.reward.goldMin : 1;

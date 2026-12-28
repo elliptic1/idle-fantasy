@@ -305,7 +305,7 @@ export const MAIN: MainQuest[] = [
   },
   {
     n: 9, chapter: 7, chapterTitle: 'The Starforge', title: 'The Starforge',
-    blurb: 'At the far side of the world, the Hollow Heart holds the roads shut. Visit the big towns around it, then follow Glim inside.',
+    blurb: 'At the far side of the world, the Hollow Heart holds the roads shut. Visit the big towns nearby. Take the airship across the Molten Sea, then leave it parked for the final approach on foot.',
     intro: [
       L('narrator', 'On the last road, Tavi stitches copper round the little window. A fine bright thread trails out behind.'),
       L('tavi', 'Follow that thread home. I left the window open.'),
@@ -322,7 +322,7 @@ export const MAIN: MainQuest[] = [
         ],
       },
       {
-        role: 'site', label: 'Walk to {site}',
+        role: 'site', label: 'Walk to {site}, final approach on foot',
         beat: [
           L('narrator', 'Under the Starforge’s island, every road in the world ends between the teeth of the Hollow Heart.'),
           L('narrator', 'It whistles through a gap in those teeth. Just as Glim did on the road.'),
