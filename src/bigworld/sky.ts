@@ -19,7 +19,7 @@ export interface DayLight {
   night: number;
   /** 0..1 how visible the stars are. */
   stars: number;
-  /** True before noon (sunrise colours are a touch pinker than sunset's). */
+  /** True before noon (selects the sunrise palette). */
   morning: boolean;
 }
 
@@ -63,8 +63,8 @@ export function dayLightNow(now = new Date()) {
 }
 
 const NIGHT_SKY = [[6, 8, 28], [16, 22, 56], [36, 42, 84]];
-const DAWN_SKY = [[92, 96, 168], [238, 156, 150], [255, 196, 132]];
-const DUSK_SKY = [[74, 70, 146], [234, 132, 110], [255, 170, 84]];
+const DAWN_SKY = [[58, 112, 192], [184, 123, 223], [255, 225, 143]];
+const DUSK_SKY = [[64, 32, 112], [218, 49, 116], [255, 139, 38]];
 const GREY_SKY = [[118, 126, 140], [146, 152, 162], [172, 176, 184]];
 
 /**
@@ -75,8 +75,8 @@ export function skyGradient(base: number[][], L: DayLight, cloud: number): numbe
   const warmSky = L.morning ? DAWN_SKY : DUSK_SKY;
   return base.map((c, i) => {
     let v = lerp(c, GREY_SKY[i], cloud * 0.86);
-    v = lerp(v, warmSky[i], L.warm * (i === 0 ? 0.55 : 0.85) * (1 - cloud * 0.6));
     v = lerp(v, lerp(NIGHT_SKY[i], GREY_SKY[i].map(x => x * 0.22), cloud), L.night * 0.92);
+    v = lerp(v, warmSky[i], L.warm * (i === 0 ? 0.88 : 1) * (1 - cloud * 0.7));
     return v.map(Math.round);
   });
 }

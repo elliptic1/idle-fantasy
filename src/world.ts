@@ -47,7 +47,7 @@ import { moonPhase } from './bigworld/moon';
 import { SunDisc } from './bigworld/sun';
 import { NightSky } from './bigworld/nightsky';
 import { globeView } from './bigworld/starglobe';
-import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
+import { drawFlash, drawNightLamps, drawRainbow, drawSun, Precip } from './bigworld/precip';
 import { bowSunFactor, bowView, compassBearing, sunPosition, type SunPos } from './bigworld/rainbow';
 import { bearingStep } from './bigworld/celestial';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
@@ -6584,10 +6584,8 @@ export class World {
     const hsG = Math.max(0.6, cam.heroScale);
     const us = this.partyAt();
     const ghost = hideStructures || this.scout.up || sw > 0.97 || !us ? null : { x: us.x, y: us.y - 14 * hsG, rx: 34 * hsG * (1 - sw), ry: 30 * hsG * (1 - sw), d: cam.dp + 0.6 };
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, snowing: this.weather.precip === 'snow' ? this.weather.wet : 0, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, hideStructures, farStructs: hideStructures ? undefined : this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, transparentSky: true, haze: haze.rgb, fog: reach.fog, clock: this.clock, snowing: this.weather.precip === 'snow' ? this.weather.wet : 0, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, hideStructures, farStructs: hideStructures ? undefined : this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
     this.perf.ground += (performance.now() - t0 - this.perf.ground) * 0.1;
-    this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
-    ctx.drawImage(this.buffer, 0, 0);
     // The rainbow hangs opposite the sun in the world (rainbow.ts), so it is placed from the camera's
     // compass bearing: turn and it slides across and out of the view like the hills beneath it.
     const viewAz = compassBearing(p, up, this.planet.spawn);
@@ -6595,7 +6593,14 @@ export class World {
     const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
     // Stars, sun and moon hang on the same world bearings through the same projection (celestial.ts).
     const skyView = { az: viewAz, f: cam.f, hy: cam.hy, cx: CX, tilt: lookSky(this.levelCamera, this.look.pitch) };
-    drawSkyLayer(ctx, W, H, this.light, this.weather.cloud, bow, bowA, x => g3.skyTop(x), skyView, this.sun, this.sunDisc, this.round, this.clock);
+    const backdrop = ctx.createLinearGradient(0, 0, 0, Math.max(1, cam.hy + 40));
+    sky.forEach((rgb, i) => backdrop.addColorStop([0, 0.6, 1][i], `rgb(${rgb.join(',')})`));
+    ctx.fillStyle = backdrop;
+    ctx.fillRect(0, 0, W, H);
+    drawSun(ctx, W, H, this.light, this.weather.cloud, skyView, this.sun, this.sunDisc, this.round, this.clock);
+    this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
+    ctx.drawImage(this.buffer, 0, 0);
+    drawRainbow(ctx, W, bow, bowA, x => g3.skyTop(x));
     const axis = climateAxis(g.seed, this.planet.spawn), lat = dot(p, axis);
     this.nightSky.open(ctx, { light: this.light, cloud: this.weather.cloud, clock: this.clock, skyTop: x => g3.skyTop(x), view: skyView, sun: this.sun, moon: this.moon, round: this.round,
       globe: globeView(p, up, right, this.planet.spawn, this.light.hour),

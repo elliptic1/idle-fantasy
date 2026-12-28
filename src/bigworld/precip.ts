@@ -1,9 +1,7 @@
-// Sky and weather drawing (t389u): a separate pass the 3D renderer's owner calls, so ground3d.ts
-// stays untouched. Pooled particles with a hard cap (no allocation per frame), integer-pixel boxes
-// only, so it stays cheap on phones.
+// Sky and weather drawing. Pooled particles with a hard cap, so it stays cheap on phones.
 //
-//   drawSkyLayer   behind everything standing (after the ground image): sun and rainbow, clipped
-//                  to the open sky above the skyline (stars and moon: nightsky.ts).
+//   drawSun        over the sky gradient and behind the ground image.
+//   drawRainbow    clipped to the open sky above the skyline.
 //   Precip.draw    over the scene, before the light tint: rain streaks + splashes, or snow.
 //   drawNightLamps after the light tint: warm lit windows that the night darkening doesn't dull.
 //   drawFlash      lightning, last.
@@ -106,32 +104,33 @@ export class Precip {
   get count() { return this.live; }
 }
 
-/**
- * The sun and the rainbow in the open sky. Each is fixed to a world direction and put
- * on screen through the camera (celestial.ts skyPoint, `view`), so they turn together with the
- * land; the sun follows the day (`sun`, rainbow.ts sunPosition; `disc` draws it, sun.ts). The rainbow (`bow`) is placed
- * by the caller the same way; `bowA` is its 0..1 strength. `skyTop(x)` is the skyline row.
- */
-export function drawSkyLayer(ctx: Ctx, W: number, H: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, skyTop: (x: number) => number, view: SkyView, sun: SunPos, disc: SunDisc, round: number, clock: number) {
-  const tops: number[] = [];
-  for (let x = 0; x < W; x += 4) tops.push(skyTop(x));
-  const topAt = (x: number) => tops[Math.max(0, Math.min(tops.length - 1, Math.floor(x / 4)))];
-  ctx.save();
-  // The sun rises from and sets behind the hills; at midday it is above the view.
-  const at = sunShown(sun), sunA = smooth(-4, -1, sun.elev) * (1 - cloud * 0.85), far = SUN_R * 4.2;
-  const sp = sunA > 0.02 ? skyPoint(at.az, at.elev, view) : null;
-  if (sp && sp.x > -far * round && sp.x < W + far * round && sp.y > -far && sp.y < H + far) {
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    for (let x = 0; x < W; x++) { const y = skyTop(x); ctx.lineTo(x, y); ctx.lineTo(x + 1, y); }
-    ctx.lineTo(W, 0);
-    ctx.closePath();
-    ctx.clip();
-    disc.draw(ctx, sp.x, sp.y, sunA, Math.max(L.warm, 1 - smooth(1, 14, sun.elev)), round, clock);
-    ctx.restore(); ctx.save();
+/** The sun and its twilight glow share a world bearing and sit behind the entire terrain image. */
+export function drawSun(ctx: Ctx, W: number, H: number, L: DayLight, cloud: number, view: SkyView, sun: SunPos, disc: SunDisc, round: number, clock: number) {
+  const at = sunShown(sun), sunA = smooth(-4, -1, sun.elev) * (1 - cloud * 0.85);
+  const sp = skyPoint(at.az, at.elev, view);
+  if (!sp) return;
+  const glowA = L.warm * (1 - cloud * 0.75);
+  if (glowA > 0.01) {
+    const radius = W * 0.72;
+    const glow = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, radius);
+    glow.addColorStop(0, L.morning ? 'rgba(255,244,170,0.65)' : 'rgba(255,161,48,0.70)');
+    glow.addColorStop(0.42, L.morning ? 'rgba(255,154,209,0.34)' : 'rgba(255,54,100,0.38)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.globalAlpha = glowA;
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
   }
-  if (bow && bowA > 0.01) drawBow(ctx, W, bow, bowA, topAt);
-  ctx.restore();
+  const far = SUN_R * 4.2;
+  if (sunA > 0.02 && sp.x > -far * round && sp.x < W + far * round && sp.y > -far && sp.y < H + far) {
+    disc.draw(ctx, sp.x, sp.y, sunA, Math.max(L.warm, 1 - smooth(1, 14, sun.elev)), round, clock);
+  }
+}
+
+/** The rainbow stays in the open sky above the skyline. */
+export function drawRainbow(ctx: Ctx, W: number, bow: BowView | null, bowA: number, skyTop: (x: number) => number) {
+  if (bow && bowA > 0.01) drawBow(ctx, W, bow, bowA, x => skyTop(Math.min(W - 1, x)));
 }
 
 // Primary bow colours, inside (violet) to outside (red); the secondary reverses them.

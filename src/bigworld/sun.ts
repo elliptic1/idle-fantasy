@@ -1,7 +1,7 @@
 // The sun's face (Todd 2026-12-27: "The sun should be bigger and more detailed like the moon"): a ball of
 // boiling gas shaded per pixel, with a darker rim, bright grains, spots in pale surrounds and flares off its
 // edge, in a corona of slow rays. White-gold when high, deep orange on the hills. The math is pure, for
-// tests; SunDisc puts it in the sky (precip.ts drawSkyLayer).
+// tests; SunDisc puts it in the sky (precip.ts drawSun).
 
 type Ctx = CanvasRenderingContext2D;
 

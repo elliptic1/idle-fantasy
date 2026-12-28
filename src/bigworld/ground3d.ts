@@ -335,6 +335,8 @@ export interface GroundInput {
   p: V3; fwd: V3; right: V3;
   /** Party ground altitude (tiles), smoothed. */
   h0: number;
+  /** Leave sky pixels clear when the caller paints a celestial backdrop. */
+  transparentSky?: boolean;
   /** Sky gradient (top, middle, horizon) and the region-tinted haze. */
   sky: number[][]; haze: number[];
   /** Haze distance scale (tiles): smaller is foggier. */
@@ -1627,11 +1629,11 @@ export class Ground3D {
       // ---- sky ----
       for (let row = 0; row < ytop; row++) {
         let o = row * VW + sx;
-        const cc = skyRow[row];
+        const cc = inp.transparentSky ? 0 : skyRow[row];
         for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
       }
     }
-    this.smoothSkyline(step);
+    this.smoothSkyline(step, inp.transparentSky);
     lava.build(lavaNew ? 8 : undefined, lavaNew);
     hf.frame++;
     if (step > 1) {
@@ -2224,11 +2226,11 @@ export class Ground3D {
    * every 2nd or 3rd column; at full quality odd columns borrow the far field from the left): the
    * silhouette top is interpolated between the marched neighbours instead of repeating as blocks.
    */
-  private smoothSkyline(step: number) {
+  private smoothSkyline(step: number, transparentSky = false) {
     const px = this.px, emit = this.emit, top = this.top, nearTop = this.nearTop, sky = this.skyRow;
     const fill = (x: number, from: number, tgt: number, src: number, ceil: number) => {
       if (tgt < from) for (let row = Math.max(0, tgt); row < from; row++) { px[row * VW + x] = px[row * VW + src]; emit[row * VW + x] = emit[row * VW + src]; }
-      else for (let row = from, end = Math.min(tgt, ceil); row < end; row++) { px[row * VW + x] = sky[row]; emit[row * VW + x] = 0; }
+      else for (let row = from, end = Math.min(tgt, ceil); row < end; row++) { px[row * VW + x] = transparentSky ? 0 : sky[row]; emit[row * VW + x] = 0; }
     };
     if (step === 1) {
       for (let x = 1; x < VW - 1; x += 2) {
@@ -2260,7 +2262,7 @@ export class Ground3D {
       if (tg < t) {
         const src = x === 0 ? 1 : x === VW - 1 ? VW - 2 : top[x - 1] <= top[x + 1] ? x - 1 : x + 1;
         for (let row = Math.max(0, tg); row < t; row++) { px[row * VW + x] = px[row * VW + src]; emit[row * VW + x] = emit[row * VW + src]; }
-      } else for (let row = t; row < tg; row++) { px[row * VW + x] = sky[row]; emit[row * VW + x] = 0; }
+      } else for (let row = t; row < tg; row++) { px[row * VW + x] = transparentSky ? 0 : sky[row]; emit[row * VW + x] = 0; }
     }
   }
 

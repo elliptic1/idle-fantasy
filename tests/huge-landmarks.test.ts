@@ -225,6 +225,14 @@ test('far pass: the castle is drawn on the horizon at that size, grows on approa
   g3.render(scene);
   assert.ok(g3.hiBox.x1 > g3.hiBox.x0);
   chart.structs.pop();
+  // The celestial backdrop shows through clear sky, while far geometry stays opaque.
+  const backdropScene = { ...scene, transparentSky: true };
+  g3.render({ ...backdropScene, hideStructures: true });
+  const openSky = g3.px.slice();
+  assert.ok(openSky.includes(0));
+  g3.render(backdropScene);
+  assert.ok(g3.px.some((pixel, i) => openSky[i] === 0 && pixel >>> 24 === 255),
+    'the distant castle covers pixels that would otherwise show the celestial backdrop');
   const far = rows(700);
   assert.ok(far.h >= 18, `drawn ${far.h} px tall at 700 tiles`);
   assert.ok(far.w >= 30, `drawn ${far.w} px wide at 700 tiles`);

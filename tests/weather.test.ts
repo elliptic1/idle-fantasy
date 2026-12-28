@@ -31,6 +31,9 @@ test('sky and light: nights dark, sunsets warm, rain grey', () => {
   assert.deepEqual(noon, base);
   for (let i = 0; i < 3; i++) assert.ok(lum(night[i]) < lum(noon[i]) * 0.4, 'night sky is dark');
   assert.ok(dusk[2][0] > dusk[2][2] + 60, 'sunset horizon glows orange');
+  const dawn = skyGradient(base, dayLight(sunTimes(DEC).rise, DEC), 0);
+  assert.ok(dawn[1][2] > dawn[1][0] && dusk[1][0] > dusk[1][2], 'lilac dawn and magenta dusk');
+  assert.ok(dawn[2][1] > dusk[2][1] + 60, 'dawn has a pale gold horizon');
   assert.ok(Math.abs(rain[1][0] - rain[1][2]) < 40, 'rain sky is grey (base differs by 90)');
   assert.deepEqual(sceneTint(dayLight(12.5, DEC), 0), [255, 255, 255]);
   assert.ok(lum(sceneTint(dayLight(23, DEC), 0)) < 400, 'night darkens the scene');
