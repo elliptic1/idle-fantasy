@@ -34,14 +34,14 @@ function setup(seed: number, level = 30) {
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);
   return { g, w, W: w as unknown as Record<string, any> };
 }
-interface Visit { t: number; cap: number; cap0: number; tier: string; size: string; stops: number; scenes: number; fx: Set<string>; kinds: Set<string>; stuck: number; enterMs: number; folk: number; shows: Set<string>; log: string[] }
+interface Visit { t: number; cap: number; cap0: number; tier: string; size: string; stops: number; scenes: number; stay: boolean; fx: Set<string>; kinds: Set<string>; stuck: number; enterMs: number; folk: number; shows: Set<string>; log: string[] }
 function runVisit(w: InstanceType<typeof World>, W: Record<string, any>, poi: { id: string; kind: string; name: string; region: number; p: unknown }, tapEvery = 0): Visit {
   W.lastTownVisit = -1e9;
   const t0 = performance.now();
   assert.ok(W.enterInterior(poi), `entered ${poi.name}`);
   const enterMs = performance.now() - t0;
   const s0 = W.inside, cap = s0.visitMax;
-  const v: Visit = { t: 0, cap, cap0: cap, tier: s0.map.tier, size: `${s0.map.w}x${s0.map.h}`, stops: s0.map.stops.length, scenes: 0, fx: new Set(), kinds: new Set(), stuck: 0, enterMs, folk: s0.life?.folk.length ?? 0, shows: new Set(), log: [] };
+  const v: Visit = { t: 0, cap, cap0: cap, tier: s0.map.tier, size: `${s0.map.w}x${s0.map.h}`, stops: s0.map.stops.length, scenes: 0, stay: !!s0.stay, fx: new Set(), kinds: new Set(), stuck: 0, enterMs, folk: s0.life?.folk.length ?? 0, shows: new Set(), log: [] };
   let lastScene: unknown = null, still = 0, px = -1, py = -1, lastGoal = '';
   while (W.inside && v.t < cap + 200) {
     w.update(DT, 0);
@@ -77,7 +77,7 @@ test('idle visits to many towns, three seeds, every tier: none stalls, each ends
     for (let k = 0; k < 7; k++) {
       const v = runVisit(w, W, poiOf(w, k, k % 3 === 2));
       const [lo, hi] = TOUR_BUDGET[v.tier as keyof typeof TOUR_BUDGET];
-      assert.ok(v.cap0 >= lo && v.cap0 <= hi, `a ${v.tier}'s budget is ${lo}-${hi} s (${v.cap0})`);
+      assert.ok(v.stay ? v.t > hi : v.cap0 >= lo && v.cap0 <= hi, `a ${v.tier}: a long stay, or ${lo}-${hi} s (${v.t.toFixed(0)} s of ${v.cap0})`);
       assert.ok(v.t <= v.cap + HOME, `seed ${seed} town ${k} (${v.tier} ${v.size}): ended ${v.t.toFixed(0)} s, budget ${v.cap} s`);
       assert.ok(v.stuck < 3, `seed ${seed} town ${k}: never stands about with nothing to do (${v.stuck.toFixed(1)} s: ${v.log.filter(x => x.includes('STILL')).concat(v.log.slice(-4)).join(' · ')})`);
       assert.ok(v.scenes >= 2, `seed ${seed} town ${k} (${v.tier}): venue and feature scenes play (${v.scenes})`);
@@ -99,7 +99,7 @@ test('idle visits to many towns, three seeds, every tier: none stalls, each ends
   t.diagnostic(`effects: ${[...fx].join(' ')} · shows: ${[...shows].join(' ')}`);
 });
 
-test('a city over a week of visits: new places each time until all are seen, the stories move on, and it never pays more than the caps', t => {
+test('a city over a week of visits: all of it seen the first time, the stories move on, and it never pays more than the caps', t => {
   const { g, w, W } = setup(4242);
   // Find a city.
   let k = 0, v: Visit | null = null;
@@ -117,7 +117,7 @@ test('a city over a week of visits: new places each time until all are seen, the
       const rec = g.world!.interiors![id] as TownRec, seen = seenOf(rec).reduce((a, b) => a + b, 0);
       assert.ok(r.t <= r.cap + HOME, `day ${day}: ended ${r.t.toFixed(0)} s, budget ${r.cap} s (${r.log.slice(-8).join(' · ')})`);
       assert.ok(seen >= last, 'what has been seen stays seen');
-      if (day <= 3) assert.ok(seen > last, `day ${day}: somewhere new (${last} -> ${seen})`);
+      if (day > 1) assert.ok(!r.stay && seen - last < 6, `day ${day}: nothing much was left for later (${last} -> ${seen})`);
       assert.ok((rec.vc ?? 0) <= VENUE_PERKS_PER_DAY && g.world!.townDay!.n <= DAILY_TOWN_REWARDS, `day ${day}: caps hold`);
       // A visit's gold: a handful of small gifts and shows, a story's payoff now and then, and the chests found on the way (the old once-ever finds).
       assert.ok(g.gold - gold0 <= E.chestGold(g, 1) * 14, `day ${day}: a visit's gold stays small (${Math.round(g.gold - gold0)} vs a chest ${Math.round(E.chestGold(g, 1))})`);

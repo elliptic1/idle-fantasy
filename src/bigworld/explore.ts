@@ -70,7 +70,7 @@ export interface WorldSave {
   /** The title of the last quest step finished inside a place (town chatter and the crier mention it). */
   lastQuest?: string;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
-  inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
+  inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 }; /** A town with a lot still to see (town-tour.ts): the party goes back in. */ stay?: 1 };
   /**
    * A landmark the party was inside of, its aim not reached yet, when the app went away (landmark-interior.ts):
    * time away finishes the visit (offline.ts), a short break and the party walks straight back in (world.ts).

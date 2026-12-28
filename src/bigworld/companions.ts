@@ -289,6 +289,16 @@ export function callHome(f: Floor, mates: Mate[], j: number) {
   m.acts = [{ at: spot, face: { x: f.up.x, y: f.up.y - 4 }, pose: 'stand', dur: 1e9, label: 'at the gate' }];
   m.k = -1; m.t = 0; m.state = 'pause'; m.route = []; m.emote = null;
 }
+/** Everyone comes to one place and sits down there (the night at the inn). */
+export function gatherAt(f: Floor, mates: Mate[], at: Cell) {
+  const taken = new Set([at.y * f.w + at.x]);
+  for (const m of mates) {
+    const spot = near(f, at, taken, f.start);
+    taken.add(spot.y * f.w + spot.x);
+    m.acts = [{ at: spot, face: at, pose: 'sit', emote: 'zzz', dur: 60, label: 'at the inn' }];
+    m.k = -1; m.t = 0; m.state = 'pause'; m.route = []; m.emote = null;
+  }
+}
 export const homeSecs = (f: Floor, m: Mate) => (Math.abs(m.x - f.up.x) + Math.abs(m.y - f.up.y)) * 1.35 / m.pace + 1;
 
 /** True when everyone is standing at their gate spot. */

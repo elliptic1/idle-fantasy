@@ -84,13 +84,13 @@ import { addFx, banquetLine, courtFolk, courtLine, featureSeen, keepCtx, gateFar
 import { drawCourtFolk, drawKeepFx } from './bigworld/castle-life-draw';
 import {
   addRep, castleDecor, castleTitle, chatterLine, cleanRec, crierNews, playActivity, RARE_MERCHANT_NAMES, rareMerchantToday, rareStall, REP_GAIN, REP_NAMES, repDiscount,
-  repTier, REST_BONUS, REST_MINUTES, restMult, spawnFolk, stepFolk, takeDaily, townActivities, townSecrets, visitRep,
+  repTier, NIGHT_REST_MINUTES, REST_BONUS, REST_MINUTES, restMult, spawnFolk, stepFolk, takeDaily, townActivities, townSecrets, visitRep,
   dailyLeft, strangerFolk,
   type Activity, type ActivityResult, type ChatCtx, type Decor, type Folk as TownFolk,
 } from './bigworld/town-life';
 import { drawActivity, drawEmote, drawFolk, drawFx, drawGlint, drawRareStall, drawSmoke, drawSpark, drawTorchGlow, sparLunge } from './bigworld/town-life-draw';
 import { markSeen, settleVenue, STRANGER_STOP, strangerSpot, visitStop, whereIn, type Perk, type VenueOut } from './bigworld/town-venues';
-import { townTour, type TourExtra } from './bigworld/town-tour';
+import { NIGHT_SECS, townTour, type TourExtra } from './bigworld/town-tour';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, onHunt, type FoeTraits, type Pick } from './bigworld/engage';
 import { chestTaken, Explorer, interiorProgress, markSpot, resetLayout, SHARD_CAP, spotFound, takeChest, type WorldSave } from './bigworld/explore';
 import { EventBus, type WorldEvents } from './bigworld/events';
@@ -139,7 +139,7 @@ import { stealGold } from './jobs/steal';
 import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
 import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
-import { allHome, archeOf, callHome, homeSecs, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
+import { allHome, archeOf, callHome, gatherAt, homeSecs, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
 import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { LavaBank } from './bigworld/lava-bank';
@@ -315,6 +315,8 @@ const IN_VIEW_TOP = 30, IN_VIEW_BOTTOM = BAR.y / IN_ZOOM;
 const NPC_TURN = 2.6;
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
 const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
+/** A long stay in a town: how often the companions pick new things to do (seconds). */
+const STAY_MIX = 75;
 const DAY = () => Math.floor(Date.now() / 86_400_000);
 /** Small keepsakes companions pick up in town (flavour only). */
 const MATE_TRINKETS = ['a lucky pebble', 'a faded ribbon', 'a sprig of mint', 'a bent old coin', 'a bright feather', 'a carved wooden bird', 'a smooth sea-glass', 'a pressed flower'];
@@ -537,6 +539,9 @@ interface Inside {
   cam: { ox: number; oy: number };
   /** Towns and castles: the three companions off on their own agendas; the walk back to the gate when leaving. */
   mates: Mate[] | null; regroup: { why?: Notice; t: number } | null;
+  /** A long stay in a town with a lot to see (town-tour.ts): when the companions pick new
+   *  things to do, and whether the party has gone to bed. */
+  stay: { mix: number; night: boolean } | null;
   /** Seconds a town visit may run before the party heads out: longer while there are spots left to find. */
   visitMax: number;
   /** Towns: roofs over the buildings (lifted when the leader is inside), a smoothed camera (tiles), a note in the action bar. */
@@ -557,6 +562,8 @@ interface Inside {
 /** What makes a town or castle visit lively (town-life.ts); rebuilt with each floor, nothing here is saved. */
 interface Life {
   acts: Activity[]; secrets: Cell[]; folk: TownFolk[]; decor: Decor[];
+  /** Towns: every stop there is (the floor's own list becomes this visit's walk: planTour). */
+  sights?: Stop[];
   /** The rare merchant's stall today (null when not in town or already sold out here today). */
   rare: { at: Cell; prop: Cell; name: string } | null;
   /** The activity playing out: which, seconds in, the result, whether it has paid out, the last sound beat. */
@@ -1111,6 +1118,7 @@ export class World {
           const out = walk(norm(inside.entry.p), tangent(norm(inside.entry.p), inside.entry.f), 2.5);
           this.jump(this.chart.blocked(out.p) ? norm(inside.entry.p) : out.p, tangent(norm(inside.entry.p), inside.entry.f));
           if (inside.kind === 'castle' && !this.explorer.known(inside.id)) this.claimAgain(inside.id);
+          if (inside.stay) this.arrivedAt = { id: inside.id, until: this.clock + DEST_GRACE };
         } catch (err) { console.error('could not leave town', err); }
       } else {
         try {
@@ -8260,7 +8268,7 @@ export class World {
    * reward moment (the engine's toast, a chime, a float and a note in the action bar). The visit
    * then wraps up: out of a town, castle or site; on into a dungeon not yet cleared.
    */
-  private questReached() {
+  private questReached(leaving = false) {
     const s = this.inside, qv = s?.quest;
     if (!s || !qv || qv.done) return;
     qv.done = true;
@@ -8274,8 +8282,10 @@ export class World {
     this.signals.sound('victory');
     this.rewardFloats.push({ text: 'Quest!', color: '#ffe066', age: 0, x: 0, y: 0 });
     s.note = { text: `${call.label}: done!`, t: 4 };
-    // A big castle: the report is in, and the keep is open to explore (its own time budget); elsewhere, out soon.
-    if (!s.map.keep) s.visitMax = Math.min(s.visitMax, s.time + 6);
+    // A big castle: the report is in, and the keep is open to explore (its own time budget). A town: now the party
+    // sees the town (Todd 2026-12-28), all of it the first time. Elsewhere, out soon.
+    if (s.plan.kind === 'town' && !leaving && partyLevel(this.game) >= 2) { this.calledHome = 0; this.planTour(s, false); }
+    else if (!s.map.keep) s.visitMax = Math.min(s.visitMax, s.time + 6);
     this.signals.save();
   }
 
@@ -8357,7 +8367,7 @@ export class World {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
-      advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
+      advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, stay: null, visitMax: TOWN_VISIT_MAX,
       roofs: null, camX: 0, camY: 0, follow: followAt(0, 0), note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
       quest: calls.length ? { calls, floor: -1, contact: -1, local: -1, extra: -1, extraRole: null, order: [], talked: [], done: false, only } : null,
@@ -8439,7 +8449,8 @@ export class World {
     s.regroup = null;
     // Todd 2026-12-11 (town fun): a visit is 30-90 s of idle play, a little longer while corners are left to find.
     s.visitMax = clamp(40 + 4 * this.unexplored().length, 45, 62);
-    if (qv && !qv.done) s.visitMax = Math.min(s.visitMax, QUEST_VISIT_MAX + 15);
+    // (In a town the companions are not called to the gate meanwhile: the town itself comes after the quest.)
+    if (qv && !qv.done) s.visitMax = s.plan.kind === 'town' ? QUEST_VISIT_MAX + 15 : Math.min(s.visitMax, QUEST_VISIT_MAX + 15);
     // Big castles: the party keeps together and explores room by room (castle-gen.ts castleTour).
     s.mates = s.plan.kind === 'dungeon' || s.plan.kind === 'site' || castle ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
       g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
@@ -8460,7 +8471,7 @@ export class World {
     const s = this.inside;
     if (!s || s.fade?.kind === 'out') return;
     // Leaving (or skipping) a quest visit never loses the step: it completes on the way out.
-    if (s.quest && !s.quest.done) this.questReached();
+    if (s.quest && !s.quest.done) this.questReached(true);
     if (s.mates?.length && !force) {
       // Everyone walks back to the gate first and leaves together (a second Leave tap skips the wait).
       if (!s.regroup) {
@@ -8487,6 +8498,8 @@ export class World {
     const out = walk(s.entry.p, s.entry.f, 2.5);
     this.jump(this.chart.blocked(out.p) ? s.entry.p : out.p, s.entry.f);
     if (s.unclaimed && away && s.fade?.kind !== 'out') this.claimAgain(s.poi.id);
+    // A long stay cut short by the app going away: back in for the rest of it, if the party is still at the gate.
+    if (s.stay && away && s.fade?.kind !== 'out' && !s.regroup) this.arrivedAt = { id: s.poi.id, until: this.clock + DEST_GRACE };
     this.nextEnemy = this.clock + LULL_ARRIVE;
     this.manualUntil = 0;
     this.signals.save();
@@ -8669,10 +8682,10 @@ export class World {
         const i = qv.order.find(k => !qv.talked.includes(k)) ?? qv.contact;
         return { kind: 'stop', at: m.npcs[i].at, index: -1 - i };
       }
-      // An armory town carries on to its counter (the armory is visited first); anywhere else, out.
+      // A town: on to its walk (planTour, the armory first in an armory town).
       // A castle: the report is in; now the keep is the party's to explore (its tour carries on).
       // (A landmark not claimed yet: on to its aim.)
-      if (s.plan.kind !== 'dungeon' && s.plan.kind !== 'castle' && !s.plan.armory && (!s.hall || s.hall.done)) return { kind: 'exit', at: m.up };
+      if (s.plan.kind !== 'dungeon' && s.plan.kind !== 'castle' && s.plan.kind !== 'town' && (!s.hall || s.hall.done)) return { kind: 'exit', at: m.up };
       if (qv.only) return null;
     }
     if (s.hall) {
@@ -8700,7 +8713,9 @@ export class World {
       // the far ones earlier).
       if (m.tier && s.mates?.length && st?.kind === 'exit') s.mates.forEach((_, j) => { if (!(this.calledHome & (1 << j))) { this.calledHome |= 1 << j; callHome(m, s.mates!, j); } });
       // Before heading out, the leader looks into corners nobody has found yet (while the visit lasts).
-      if (st?.kind === 'exit' && s.time < s.visitMax) {
+      // (On a long stay that is before bed: the inn is its last stop.)
+      const bed = !!s.stay && !s.stay.night && st?.kind === 'inn' && s.stop === m.stops.length - 2;
+      if ((st?.kind === 'exit' && !s.stay?.night || bed) && s.time < s.visitMax) {
         const claimed = new Set((s.mates ?? []).flatMap(mt => mt.acts.slice(mt.k).map(a => a.spot)));
         let best: Goal | null = null, bd = Infinity;
         // (Not in a keep: its tour brings the party to every room in turn, each with its own welcome.)
@@ -8718,6 +8733,7 @@ export class World {
         const sec = s.life?.secrets.findIndex((c, k) => !((rec.s ?? 0) & (1 << k)) && inReach(c)) ?? -1;
         if (sec >= 0 && s.time < s.visitMax - 10 && !this.pokedSecret) { this.pokedSecret = true; return { kind: 'spot', at: s.life!.secrets[sec] }; }
       }
+      if (bed) { s.stay!.night = true; if (s.mates) gatherAt(m, s.mates, st!.at); }
       return st ? { kind: st.kind === 'exit' ? 'exit' : 'stop', at: st.at, index: s.stop } : { kind: 'exit', at: m.up };
     }
     const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
@@ -8901,9 +8917,20 @@ export class World {
         if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
         restoreParty(g, { revive: false }); this.jobs.load(g); this.resting = false;   // the inn heals the living (and MP)
         // Town life: a short rest leaves the party well rested (fights pay a little more XP for a while)...
-        const w = g.world!, now = Date.now(), fresh = !(w.rested && w.rested > now);
-        w.rested = now + REST_MINUTES * 60_000;
-        if (fresh) this.signals.toast({ title: 'Well rested', detail: `A short rest at ${s.map.buildings?.find(b => b.kind === 'inn')?.name ?? 'the inn'}: fights pay ${Math.round(REST_BONUS * 100)}% more XP for ${REST_MINUTES} min.`, tone: 'level' });
+        const w = g.world!, now = Date.now(), fresh = !(w.rested && w.rested > now), night = !!s.stay?.night, innName = s.map.buildings?.find(b => b.kind === 'inn')?.name ?? 'the inn';
+        w.rested = Math.max(w.rested ?? 0, now + (night ? NIGHT_REST_MINUTES : REST_MINUTES) * 60_000);
+        if (night) {
+          // The end of a long stay: a proper sleep, everyone together.
+          this.signals.sound('heal');
+          this.signals.toast({ title: 'A good night’s rest', detail: `The party has seen ${s.plan.name} and sleeps at ${innName}. Fights pay ${Math.round(REST_BONUS * 100)}% more XP for ${NIGHT_REST_MINUTES} min.`, tone: 'level' });
+          s.note = { text: 'Resting at the inn', t: NIGHT_SECS };
+          say(n.at, line, 4);
+          for (let k = 0; k < 4; k++) this.heroFloats.push({ text: 'Zzz', color: '#c8e0ff', age: -2 - k * 2.5, x: 0, y: 0 });
+          s.wait = NIGHT_SECS;
+          this.signals.save();
+          break;
+        }
+        if (fresh) this.signals.toast({ title: 'Well rested', detail: `A short rest at ${innName}: fights pay ${Math.round(REST_BONUS * 100)}% more XP for ${REST_MINUTES} min.`, tone: 'level' });
         // ...and the tavern has word of somewhere new, once a day.
         const rec = this.townRec();
         const [q] = rec.tv === day ? [] : this.revealRumours(s.poi.p, 1, n.name);
@@ -9737,12 +9764,19 @@ export class World {
     if (stall) life.rare = { ...stall, name: RARE_MERCHANT_NAMES[hash(g.seed, hashId(s.plan.id), day) % RARE_MERCHANT_NAMES.length] };
     life.ctx.activities = life.acts.map(a => a.kind);
     life.ctx.rare = !!life.rare;
-    // This visit's walk (town-tour.ts): new places first, inside the time budget, the rest another day. A quest
-    // visit keeps to the quest's people (it has its own route: the tour is only the way out, and the armory
-    // first in an armory town); the town is still alive around it. A brand-new party's first stroll (the
-    // opening hometown walk) has no shows: they start once everyone has a level under their belt.
-    const quest = !!(s.quest && !s.quest.done), green = partyLevel(g) < 2;
-    if (green) { life.rare = null; life.ctx.rare = false; }
+    if (partyLevel(g) < 2) { life.rare = null; life.ctx.rare = false; }
+    this.planTour(s, !!(s.quest && !s.quest.done));
+  }
+
+  /**
+   * This visit's walk (town-tour.ts): a town with a lot still to see is seen whole, with a night at the inn last;
+   * else new places first, inside the time budget. A quest visit first keeps to the quest's people (it has its own
+   * route: the tour is only the way out, and the armory in an armory town), and is planned again from where the
+   * party stands once they are done (questReached). A brand-new party's first stroll (the opening hometown walk)
+   * has no shows and no long stay: they start once everyone has a level under their belt.
+   */
+  private planTour(s: Inside, quest: boolean) {
+    const g = this.game, m = s.map, day = DAY(), rec = this.townRec(), life = s.life!, green = partyLevel(g) < 2;
     const extras: TourExtra[] = [];
     if (!quest && !green) {
       // Activities not played today join the walk (if all were, one plays again just for fun), the rare
@@ -9759,9 +9793,14 @@ export class World {
         if (rec.st?.hd !== day) extras.push({ stop: { at: hood.stand, kind: 'feature', feature: STRANGER_STOP }, dwell: 6, rank: 3 });
       }
     }
-    const tour = townTour(m, { rec, seed: g.seed, town: s.plan.id, day, kills: g.totalKills, armory: !!s.plan.armory, questOnly: quest, extras, salt: g.totalKills + g.chests });   // (the game's own count, not the clock: the same save plans the same walk)
-    m.stops = tour.stops;
-    if (!quest) s.visitMax = tour.budget;
+    m.stops = life.sights ??= m.stops;   // (all of them: a quest visit plans twice)
+    const tour = townTour(m, { rec, seed: g.seed, town: s.plan.id, day, kills: g.totalKills, armory: !!s.plan.armory, questOnly: quest, extras, salt: g.totalKills + g.chests, from: s.cell, short: green });   // (the game's own count, not the clock: the same save plans the same walk)
+    m.stops = tour.stops; s.stop = 0;
+    if (quest) return;
+    // (A long stay ends when its walk does: scenes run longer than planned, so its time is only a generous limit.)
+    s.visitMax = s.time + (tour.stay ? tour.budget * 1.6 + 90 : tour.budget);
+    s.stay = tour.stay ? { mix: s.time + STAY_MIX, night: false } : null;
+    if (s.stay) g.world!.inside!.stay = 1;
   }
 
   /**
@@ -9771,7 +9810,7 @@ export class World {
   private townScene(stop: Stop): boolean {
     const s = this.inside!, g = this.game, w = g.world!, m = s.map, life = s.life;
     if (!life || stop.kind === 'exit' || stop.kind === 'activity' || stop.kind === 'rare' || stop.kind === 'hidden') return false;
-    if (s.quest && (!s.quest.done || stop.kind === 'talk')) return false;   // the quest's people have their own say
+    if (s.quest && (!s.quest.done || stop.kind === 'talk' && s.quest.order.includes(stop.npc!))) return false;   // the quest's people have their own say
     const rec = this.townRec(), day = DAY(), hooded = stop.kind === 'feature' && stop.feature === STRANGER_STOP;
     if (!hooded) markSeen(m, rec, stop);
     const out = visitStop(m, stop, { seed: g.seed, town: s.plan.id, name: s.plan.name, day, hour: life.ctx.hour, kills: g.totalKills, rec, budget: dailyLeft(w, day), salt: Math.floor(s.time / 20) });
@@ -9807,7 +9846,7 @@ export class World {
       if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
       restoreParty(g, { revive: false }); this.jobs.load(g); this.resting = false;
     }
-    if (p.rest) { g.world!.rested = Date.now() + REST_MINUTES * 60_000; parts.push('Well rested'); }
+    if (p.rest) { g.world!.rested = Math.max(g.world!.rested ?? 0, Date.now() + REST_MINUTES * 60_000); parts.push('Well rested'); }
     if (p.gold) {
       const gold = liveGold(g, chestGold(g, p.gold));
       earnGold(g, gold, 'activity');
@@ -9836,6 +9875,15 @@ export class World {
     if (s.map.tier && s.mates?.length && !s.regroup) s.mates.forEach((mt, j) => {
       if (!(this.calledHome & (1 << j)) && s.time + homeSecs(s.map, mt) >= s.visitMax) { this.calledHome |= 1 << j; callHome(s.map, s.mates!, j); }
     });
+    // A long stay: the companions find new things to do as it goes on (their lucky finds stay one set a visit).
+    if (s.stay && !s.stay.night && !s.regroup && s.mates?.length && s.time >= s.stay.mix) {
+      s.stay.mix = s.time + STAY_MIX;
+      const next = planVisit(s.map, 'town', hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)), g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
+      s.mates.forEach((mt, j) => {
+        if (this.calledHome & (1 << j) || !next[j]) return;
+        mt.acts = next[j].acts.map(a => ({ ...a, find: undefined })); mt.k = -1; mt.t = 0; mt.state = 'pause'; mt.route = [];
+      });
+    }
     // A town scene (townScene): the next bubble when the last has been read; the gift a second into the last one.
     // Walked away (a tap, Leave): the rest goes unsaid, and what was earned is still paid.
     const sc = life.scene;
@@ -10439,8 +10487,9 @@ export class World {
       const tt = m.keep ? this.townRec().tt ?? 0 : 0;
       // In a town: where the leader is just now (the building, or the quarter).
       const where = m.keep ? null : whereIn(m, s.cell);
+      const sights = s.stay ? `${Math.min(s.stop, m.stops.length - 1)}/${m.stops.length - 1} sights` : '';
       const head = m.keep && tt > 0 ? castleTitle(tt, s.plan.name)! : tierName;
-      sub = where ? `${where} · ${found >= spots ? `all ${spots}` : `${found}/${spots}`} found` : m.keep ? this.keepHud(head, found, spots)
+      sub = sights ? `${where ?? tierName} · ${sights}` : where ? `${where} · ${found >= spots ? `all ${spots}` : `${found}/${spots}`} found` : m.keep ? this.keepHud(head, found, spots)
         : found >= spots ? `${head} · ${who}all ${spots}${what} found` : `${head} · ${who}exploring ${found}/${spots}${what}`;
     } else if (s.plan.kind === 'castle') {
       const tt = this.townRec().tt ?? 0;
@@ -10543,6 +10592,7 @@ export class World {
     // Above a level-up's text, not through it (the lowest reward line starts at 214).
     if (this.levelUps.length && !this.battle) dy = Math.min(dy, levelTop(this.levelUps, this.levelUps.map(u => this.headAt(u.hero))) - 216);
     for (const fl of this.heroFloats) {
+      if (fl.age < 0) continue;
       ctx.globalAlpha = clamp(1.2 - fl.age * 1.3, 0, 1);
       const y = 176 + dy - fl.age * 18;
       ctx.strokeText(fl.text, mid + fl.x, y);

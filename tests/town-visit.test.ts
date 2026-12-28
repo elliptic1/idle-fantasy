@@ -30,7 +30,7 @@ test('a town visit ends by itself: the party regroups at the gate and walks out 
   assert.ok(W.enterInterior(poi), 'entered');
   assert.ok(W.inside && !('linger' in W.inside), 'no linger state any more');
   const cap = W.inside.visitMax;
-  assert.ok(cap >= 45 && cap <= 150, `visit cap ${cap}`);
+  assert.ok(cap >= 45 && cap <= 1500, `visit cap ${cap}`);
   let t = 0, regrouped = false;
   while (W.inside && t < cap + 60) {
     w.update(DT, 0);

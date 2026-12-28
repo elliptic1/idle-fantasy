@@ -238,14 +238,14 @@ function nearPlace(W: Record<string, any>, g: E.Game, p: V3) {
   W.jump(g.world!.p, [0, 0, 1]);
 }
 
-test('in game: the party walks into the quest\'s town, meets the locals, completes the step inside and walks out (30-90 s)', () => {
+test('in game: the party walks into the quest\'s town, meets the locals, completes the step inside, sees the town and walks out', () => {
   const seed = 7, { g, W, sys, step, toasts } = liveGame(seed);
   const q = sys.mainQuest!, site = storyRoute(seed)[0].site;
   assert.equal(current(q)!.targetId, site.id);
   nearPlace(W, g, site.p);
   let t = 0, entered = -1, doneAt = -1, out = -1;
   const met = new Set<string>();
-  while (t < 200 && out < 0) {
+  while (t < 1500 && out < 0) {
     step(); t += DT;
     const s = W.inside;
     if (s && entered < 0) {
@@ -262,7 +262,8 @@ test('in game: the party walks into the quest\'s town, meets the locals, complet
   assert.ok(doneAt > entered, `completed inside (${(doneAt - entered).toFixed(1)} s in)`);
   assert.ok(out > doneAt, 'then walked out');
   const visit = out - entered;
-  assert.ok(visit >= 10 && visit <= 95, `visit took ${visit.toFixed(1)} s`);
+  assert.ok(doneAt - entered <= QUEST_VISIT_MAX + 1, 'the quest comes first');
+  assert.ok(visit >= doneAt - entered + 40 && visit <= 1200, `visit took ${visit.toFixed(1)} s`);
   assert.ok(met.size >= 2, `talked to ${met.size} people`);
   assert.ok(toasts.some(x => /Quest complete/.test(x)), 'the reward moment (quest complete)');
   assert.ok(angle(g.world!.p, site.p) * RADIUS < 8, 'back on the overworld by the place');

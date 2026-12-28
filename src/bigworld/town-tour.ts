@@ -2,8 +2,9 @@
 // (every venue, feature and person worth talking to), choose the ones for THIS visit and put them in a
 // sensible walking order. New places first; what a story is waiting on before that; the armory first of all
 // in an armory town; old favourites only when there is time. The whole walk (out, the stops, back to the
-// gate) is planned to fit the visit's time budget, so a big town is seen over several visits and the party
-// is never caught at the far end of a city when its time runs out. Pure and seeded.
+// gate) is planned to fit the visit's time budget, so the party is never caught at the far end of a city when its
+// time runs out. A town with a lot still to see gets a long stay instead (Todd 2026-12-28): all of it in one go,
+// then a night at the inn. Pure and seeded.
 import { ihash } from './noise';
 import { hashId, type Cell, type Floor, type Stop, type TownTier } from './interior';
 import type { TownRec } from './town-life';
@@ -17,6 +18,10 @@ export const TOUR_SPEED = 4;
 export const DWELL: Partial<Record<Stop['kind'], number>> = {
   talk: 3.4, venue: 5.5, feature: 4.6, inn: 3.8, shop: 3.2, smith: 3.4, merchant: 3.2, church: 2.6, sage: 3.2, board: 3.2, hidden: 1, activity: 12.5, rare: 6.2,
 };
+/** At least this many places not seen yet: the party stays until it has seen them all. */
+export const STAY_MIN = 6;
+/** Seconds asleep at the inn, the last stop of a long stay. */
+export const NIGHT_SECS = 14;
 /** People chatted with on one visit, by size; a town's shows are at most two a visit. */
 const TALKS: Record<TownTier, number> = { hamlet: 2, town: 3, city: 4 };
 const SHOWS = 2;
@@ -40,6 +45,10 @@ export interface TourInput {
   extras?: TourExtra[];
   /** Changes which old favourites are revisited (per visit). */
   salt?: number;
+  /** Where the walk starts (default: the gate). */
+  from?: Cell;
+  /** Never a long stay (a brand-new party's first stroll). */
+  short?: boolean;
 }
 export interface Tour {
   stops: Stop[];
@@ -47,6 +56,8 @@ export interface Tour {
   budget: number; est: number;
   /** New places on this walk, and new places left for later visits. */
   fresh: number; left: number;
+  /** A long stay: everything new is on the walk, and the inn (if there is one) comes last, for the night. */
+  stay: boolean;
 }
 
 interface Cand { stop: Stop; stand: Cell; dwell: number; rank: number; fresh: boolean; d?: Int16Array }
@@ -110,20 +121,24 @@ export function townTour(f: Floor, inp: TourInput): Tour {
     if (stand) cands.push({ stop: e.stop, stand, dwell: e.dwell, rank: e.rank, fresh: false });
   }
   const unseen = cands.filter(c => c.fresh).length;
-  const budget = inp.questOnly ? lo : Math.max(lo, Math.min(hi, lo + 5 * unseen));
-  const at = (c: Cand | null, to: Cell) => { const d = c ? (c.d ??= stepsFrom(f, c.stand)) : reach, v = d[to.y * f.w + to.x]; return v < 0 ? 999 : v; };
+  const stay = !inp.questOnly && !inp.short && unseen >= STAY_MIN;
+  const budget = stay ? Infinity : inp.questOnly ? lo : Math.max(lo, Math.min(hi, lo + 5 * unseen));
+  const begin = inp.from ? stepsFrom(f, inp.from) : reach;
+  const at = (c: Cand | null, to: Cell) => { const d = c ? (c.d ??= stepsFrom(f, c.stand)) : begin, v = d[to.y * f.w + to.x]; return v < 0 ? 999 : v; };
   const leg = (a: Cand | null, b: Cand | null) => at(a, b ? b.stand : f.start) / TOUR_SPEED;
   const route: Cand[] = [];
   let fixed = 0;
   const smith = cands.find(c => c.rank === 5);
   if (smith) { route.push(smith); fixed = 1; }
+  const night = stay ? cands.find(c => c.stop.kind === 'inn' && c.rank === 2.5) : undefined;
+  if (night) { night.dwell = NIGHT_SECS; route.push(night); }
   const length = (r: Cand[]) => { let t = 0; for (let i = 0; i <= r.length; i++) t += leg(r[i - 1] ?? null, r[i] ?? null) + (r[i]?.dwell ?? 0); return t; };
   let est = length(route);
   if (!inp.questOnly) {
     const count = (kind: Stop['kind']) => route.filter(c => c.stop.kind === kind).length;
     const sameKind = (c: Cand) => c.stop.kind !== 'feature' ? 0 : route.filter(r => r.stop.kind === 'feature' && f.features?.[r.stop.feature!]?.kind === f.features?.[c.stop.feature!]?.kind).length;
-    const full = (c: Cand) => (c.stop.kind === 'talk' && c.rank < 3 && count('talk') >= TALKS[tier]) || (c.stop.kind === 'activity' && count('activity') >= SHOWS) || (c.rank < 3 && sameKind(c) >= 2);
-    for (const rank of [3, 2.5, 2, 1, 0]) {
+    const full = (c: Cand) => !stay && ((c.stop.kind === 'talk' && c.rank < 3 && count('talk') >= TALKS[tier]) || (c.stop.kind === 'activity' && count('activity') >= SHOWS) || (c.rank < 3 && sameKind(c) >= 2));
+    for (const rank of stay ? [3, 2.5, 2, 1] : [3, 2.5, 2, 1, 0]) {
       const pool = cands.filter(c => c.rank === rank && !route.includes(c));
       while (pool.length) {
         // Cheapest insertion: the stop and the place in the walk that add the least time.
@@ -131,7 +146,7 @@ export function townTour(f: Floor, inp: TourInput): Tour {
         for (let k = 0; k < pool.length; k++) {
           const c = pool[k];
           if (full(c)) continue;
-          for (let p = fixed; p <= route.length; p++) {
+          for (let p = fixed; p <= route.length - (night ? 1 : 0); p++) {
             const a = route[p - 1] ?? null, b = route[p] ?? null;
             const add = leg(a, c) + c.dwell + leg(c, b) - leg(a, b);
             if (add < bd) { bd = add; bc = k; bp = p; }
@@ -169,5 +184,5 @@ export function townTour(f: Floor, inp: TourInput): Tour {
   }
   const stops = [...route.map(c => c.stop), exit];
   const on = new Set(route.map(c => c.stop));
-  return { stops, budget, est: Math.round(est * 10) / 10, fresh: route.filter(c => c.fresh).length, left: cands.filter(c => c.fresh && !on.has(c.stop)).length };
+  return { stops, stay, budget: stay ? Math.ceil(est) : budget, est: Math.round(est * 10) / 10, fresh: route.filter(c => c.fresh).length, left: cands.filter(c => c.fresh && !on.has(c.stop)).length };
 }

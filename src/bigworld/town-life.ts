@@ -405,6 +405,8 @@ export const RARE_MERCHANT_NAMES = ['Zephyrine the Far-Travelled', 'Old Mott and
 
 /** Resting at an inn: fights pay this much more XP for REST_MINUTES (refreshing, never stacking). */
 export const REST_BONUS = 0.15, REST_MINUTES = 10;
+/** The same after a night at the inn, the end of a long stay (town-tour.ts). */
+export const NIGHT_REST_MINUTES = 60;
 export const restMult = (until: number | undefined, now: number) => typeof until === 'number' && until > now ? 1 + REST_BONUS : 1;
 
 // ---- townsfolk -------------------------------------------------------------------------------------------

@@ -273,20 +273,29 @@ test('the hooded stranger: somewhere else each day, four meetings, one a day', (
   assert.equal(stopSeen(f, rec, stop), true, 'he is not a place to tick off');
 });
 
-test('the tour: new places first, inside the time budget, the rest another day; then everything has been seen', () => {
+test('a long stay: everything new on one walk, the inn last; not for a brand-new party', () => {
+  const f = fixtureTown({ venues: ALL_VENUES, features: ALL_FEATURES.slice(0, 14), people: ALL_ROLES.slice(0, 8), w: 40, tier: 'city' });
+  const inp = { rec: {}, seed: SEED, town: TOWN, day: 100 }, t = townTour(f, inp);
+  assert.ok(t.stay && t.left === 0 && t.fresh > 30, `${t.fresh} new, ${t.left} left`);
+  assert.equal(t.stops.at(-1)!.kind, 'exit');
+  assert.equal(t.stops.at(-2)!.kind, 'inn', 'the night comes last');
+  assert.equal(townTour(f, { ...inp, short: true }).stay, false);
+});
+
+test('the short tour: new places first, inside the time budget, the rest another day; then everything has been seen', () => {
   const f = fixtureTown({ venues: ALL_VENUES, features: ALL_FEATURES.slice(0, 14), people: ALL_ROLES.slice(0, 8), w: 40, tier: 'city' });
   const rec: TownRec = {};
   const [lo, hi] = TOUR_BUDGET.city;
   const total = f.stops.filter(s => !stopSeen(f, rec, s)).length;
   assert.ok(total > 30, `${total} places to see`);
-  const first = townTour(f, { rec, seed: SEED, town: TOWN, day: 100 });
-  assert.equal(sig(first), sig(townTour(f, { rec, seed: SEED, town: TOWN, day: 100 })), 'deterministic');
+  const first = townTour(f, { rec, seed: SEED, town: TOWN, day: 100, short: true });
+  assert.equal(sig(first), sig(townTour(f, { rec, seed: SEED, town: TOWN, day: 100, short: true })), 'deterministic');
   assert.equal(first.budget, hi, 'a new city gets the long visit');
   assert.equal(first.stops[first.stops.length - 1].kind, 'exit');
   assert.ok(first.left > 0 && first.fresh >= 5, `${first.fresh} new on the walk, ${first.left} left for later`);
   let visits = 0, seenBefore = 0;
   for (; visits < 30; visits++) {
-    const tour = townTour(f, { rec, seed: SEED, town: TOWN, day: 100 + visits });
+    const tour = townTour(f, { rec, seed: SEED, town: TOWN, day: 100 + visits, short: true });
     assert.ok(tour.budget >= lo && tour.budget <= hi);
     assert.ok(tour.est <= tour.budget + 12, `visit ${visits}: planned ${tour.est} s of ${tour.budget}`);
     // Walk it for real: step counts from the fast BFS, the dwell at each stop.
@@ -361,14 +370,15 @@ test('the tour: the armory first, a story’s next step before new places, an er
   const fresh = townTour(f, { rec: {}, seed: SEED, town: TOWN, day: 100 }).stops;
   const fi = fresh.findIndex(s => s.kind === 'venue' && s.building === er.fromB), tj = fresh.findIndex(s => s.kind === 'venue' && s.building === er.toB);
   if (fi >= 0 && tj >= 0) { assert.ok(fi < tj, 'asked before fetched'); assert.equal(fresh[tj + 1].building, er.fromB); }
-  // Extras: the rare merchant always; at most two shows.
+  // Extras: the rare merchant always; at most two shows, but all of them on a long stay.
   const extras = [
     { stop: { at: { x: 16, y: 3 }, kind: 'rare' as const }, dwell: 6, rank: 3 },
     ...[0, 1, 2, 3].map(k => ({ stop: { at: { x: 15, y: 4 + k * 2 }, kind: 'activity' as const, act: k }, dwell: 12, rank: 2.5 })),
   ];
-  const withX = townTour(f, { rec: {}, seed: SEED, town: TOWN, day: 100, extras }).stops;
+  const withX = townTour(f, { rec: {}, seed: SEED, town: TOWN, day: 100, extras, short: true }).stops;
   assert.ok(withX.some(s => s.kind === 'rare'));
   assert.equal(withX.filter(s => s.kind === 'activity').length, 2);
+  assert.equal(townTour(f, { rec: {}, seed: SEED, town: TOWN, day: 100, extras }).stops.filter(s => s.kind === 'activity').length, 4);
 });
 
 test('saves: venue fields are optional, repaired when damaged, and forgotten with the layout (the stories stay)', () => {
