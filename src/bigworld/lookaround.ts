@@ -1,7 +1,7 @@
-// The "look around" button (Todd 2026-12-26: "I tap and hold on that button and drag my thumb around, it
-// makes the camera spin all around, up and down. I could look up into the night sky"). While it is held a
-// drag turns and tilts the view only: the party's heading, its path and the camera that follows it
-// (loosecam.ts) are never touched, and on release the view eases back behind the party.
+// Looking around (Todd 2026-12-26: "I tap and hold on that button and drag my thumb around, it
+// makes the camera spin all around, up and down. I could look up into the night sky"). Picked from the HUD
+// tools, drags anywhere on the world turn and tilt the view, which stays put between them (2026-12-27), and only it: the party's heading, its path and the camera that follows it
+// (loosecam.ts) are never touched, and on Done the view eases back behind the party.
 //
 // The chase camera is a pinhole with lens shift (view3d.ts), which can never reach the zenith. So looking
 // up, the sky (celestial.ts, starglobe.ts) goes through a truly tilted pinhole, and the ground through the
@@ -37,7 +37,7 @@ export class LookAround {
   pitch = 0;
   /** The camera's height, times its own: over 1 to clear a hill it swung into. */
   lift = 1;
-  /** The button is down. */
+  /** It is on: from press() to release(). */
   held = false;
   private toYaw = 0;
   private toPitch = 0;

@@ -80,6 +80,8 @@ import { openHeroView } from './ui/heroView';
 import { gearDetails } from './ui/gearDetails';
 import { gearDetailsView } from './ui/gearDetailsView';
 import { handleBack, pushBack } from './ui/backstack';
+import { createToolMode, fitSlider, initToolMenu, initZoomSlider, lookOver } from './ui/hudTools';
+import { ZOOM_SPAN, zoomStep } from './bigworld/zoomscale';
 import { initAudioMixer } from './ui/audioMixer';
 import { afterLevelUp, spellRankUps, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
 import { affordable, badgeText } from './afford';
@@ -173,7 +175,7 @@ let playing = false;           // false while title/prologue overlays are up
 let townScene = false;         // the hometown opening is on screen: the world waits (no walking, no XP)
 let hudTime = 0;
 let lastSave = 0;
-let dragging: { id: number; x: number; y: number; t: number; moved: number } | undefined;
+let dragging: { id: number; x: number; y: number; lx: number; ly: number; t: number; moved: number } | undefined;
 let steer = 0;
 let storageError = false;
 let track: Track = 'title';
@@ -429,7 +431,7 @@ const world = new World(canvas, game, {
     return { x: (r.left + r.width / 2 - c.left) / c.width * 180, y: (r.top + r.height / 2 - c.top) / c.height * 320 };
   },
   itemCard: c => showCard(c),
-  // Todd 2026-12-15: a spoken line, once read, flies into the talk-log button (the bubble's own pixels).
+  // Todd 2026-12-15: a spoken line, once read, flies into the ⋯ button (the bubble's own pixels).
   talked: r => flyToTalkLog(r),
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
   // A landmark or spot tapped in the view: like walkThere, the player's pick wins over Head toward quest.
@@ -600,9 +602,9 @@ function showGold(now = performance.now()) {
   if (el.textContent !== text) el.textContent = text;
 }
 /** A quiet "this went up": the counter (or tab) gives one short pulse instead of a text popup. */
-/** Copy the speech bubble off the canvas and send it, shrinking, into the talk-log button; the button then pulses. */
+/** Copy the speech bubble off the canvas and send it, shrinking, into the HUD tools' ⋯ button (the Journal is in its list); the button then pulses. */
 function flyToTalkLog(r: { x: number; y: number; w: number; h: number }) {
-  const btn = byId('talk-log'), c = canvas.getBoundingClientRect(), b = btn.getBoundingClientRect();
+  const btn = byId('tools-toggle'), c = canvas.getBoundingClientRect(), b = btn.getBoundingClientRect();
   if (!c.width || !b.width || btn.closest('[hidden]') || getComputedStyle(btn).visibility === 'hidden') return;
   const sx = canvas.width / 180, sy = canvas.height / 320, kx = c.width / 180, ky = c.height / 320;
   const img = document.createElement('canvas');
@@ -3085,7 +3087,8 @@ canvas.addEventListener('pointermove', e => {
 for (const name of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(name, e => { if (pinch.size === 2) world.scoutRelease(); pinch.delete(e.pointerId); pinchDist = 0; pinchMid = 0; });
 canvas.addEventListener('wheel', e => { if (world.interior) return; e.preventDefault(); world.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
 
-// [talk-zoom] The top-right tools (Todd 2026-12-13). The talk log: who the party talked to, newest first.
+// The HUD tools (src/ui/hudTools.ts): a list behind the ⋯ button. The talk log: who the party talked to, newest first.
+initToolMenu(byId('tools-toggle'), byId('tools-list'), canvas);
 byId('talk-log').addEventListener('click', () => { sfx('select'); showTalkLog(); });
 // [share] one tap: an X post about what just happened, with the world as it looks now (share.ts).
 /** The world canvas (2D, keeps its last whole frame between draws) as a PNG, upscaled by a whole number. */
@@ -3114,10 +3117,6 @@ byId('share-x').addEventListener('click', () => {
   });
 });
 
-// One-thumb zoom: press and drag up to pull out (on past the wide view into the scout camera, as a pinch
-// does), down to come in; the same zoomBy as a pinch, so the same range and the same saved zoom. A tap
-// switches near <-> wide (as a double tap on the world does).
-const zoomThumb = byId('zoom-thumb');
 const peacefulView = byId('peaceful-view');
 peacefulView.setAttribute('aria-pressed', String(!!game.peacefulView));
 peacefulView.addEventListener('click', () => {
@@ -3125,7 +3124,7 @@ peacefulView.addEventListener('click', () => {
   peacefulView.setAttribute('aria-pressed', String(game.peacefulView));
   save();
   showNotice(game.peacefulView
-    ? { title: 'Peaceful view on', detail: 'Your zoom stays put during encounters. Drag the zoom button up to float higher.' }
+    ? { title: 'Peaceful view on', detail: 'Your zoom stays put during encounters. Pick Zoom to float higher.' }
     : { title: 'Peaceful view off', detail: 'The camera will move in for encounters again.' });
 });
 // The audio button: rain, music and battle sounds each at their own volume. Turning one up while Sound or
@@ -3151,63 +3150,65 @@ initAudioMixer(byId('audio-mix'), byId('audio-mixer'), {
     analytics.settingChange(`volume_${channel}`, String(Math.round(level * 100)));
   },
 });
-/** Drag (px) for one doubling of the view: about 150 px covers low chase camera to wide. */
-const THUMB_PX = 60;
-let thumb: { id: number; y: number; moved: number } | null = null, thumbMoved = 0;
-zoomThumb.addEventListener('pointerdown', e => {
-  if (world.interior || thumb) return;
-  e.preventDefault();
-  try { zoomThumb.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
-  thumb = { id: e.pointerId, y: e.clientY, moved: 0 };
-  thumbMoved = 0;
-  zoomThumb.classList.add('held');
+// Look around and Zoom (Todd 2026-12-27: "I need more space to do that in") stay on until Done or Back.
+// Looking around (lookaround.ts), a drag anywhere on the world turns and tilts the view, and it keeps still between
+// drags; the party goes on its way and is not steered. Zoom is a slider (zoomscale.ts) and steering goes on.
+const lookTool = byId('look-around'), zoomTool = byId('zoom-tool'), toolBar = byId('tool-bar'), zoomSlider = byId('zoom-slider');
+const zoomBar = initZoomSlider({ track: byId('zoom-track'), thumb: byId('zoom-knob'), out: byId('zoom-out'), in: byId('zoom-in') }, {
+  span: ZOOM_SPAN,
+  place: () => world.zoomPlace,
+  drag: place => world.zoomTo(place, true),
+  settle: () => world.scoutRelease(),
+  step: dir => { sfx('select'); world.zoomTo(zoomStep(world.zoomPlace, dir)); },
 });
-zoomThumb.addEventListener('pointermove', e => {
-  if (!thumb || e.pointerId !== thumb.id) return;
-  const dy = e.clientY - thumb.y;
-  thumb.y = e.clientY; thumb.moved += Math.abs(dy);
-  if (dy && thumb.moved > 4) world.zoomBy(Math.pow(2, dy / THUMB_PX), true);   // down (dy > 0) comes in
-});
-for (const name of ['pointerup', 'pointercancel'] as const) zoomThumb.addEventListener(name, e => {
-  if (!thumb || e.pointerId !== thumb.id) return;
-  thumbMoved = thumb.moved;
-  if (thumbMoved > 4) world.scoutRelease();   // the scout camera settles on a stop, as after a pinch
-  thumb = null;
-  zoomThumb.classList.remove('held');
-});
-zoomThumb.addEventListener('click', () => { if (thumbMoved <= 4 && !world.interior) world.toggleZoom(); thumbMoved = 0; });
-
-// Look around (Todd 2026-12-26): hold and drag to turn and tilt the view while the party keeps its way
-// (lookaround.ts); let go and the view swings back behind it. A tap says how.
-const lookThumb = byId('look-around');
-let looking: { id: number; x: number; y: number; moved: number } | null = null, lookMoved = 0;
-lookThumb.addEventListener('pointerdown', e => {
-  if (world.interior || looking) return;
-  e.preventDefault();
-  try { lookThumb.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
-  looking = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
-  lookMoved = 0;
-  lookThumb.classList.add('held');
-  world.lookPress();
-});
-lookThumb.addEventListener('pointermove', e => {
-  if (!looking || e.pointerId !== looking.id) return;
-  const dx = e.clientX - looking.x, dy = e.clientY - looking.y;
-  looking.x = e.clientX; looking.y = e.clientY; looking.moved += Math.abs(dx) + Math.abs(dy);
-  world.lookDrag(dx, dy);
-});
-function endLook() {
-  if (!looking) return;
-  lookMoved = looking.moved;
-  looking = null;
-  lookThumb.classList.remove('held');
-  world.lookRelease();
+let lookFight = false, zoomPlacedAt = 0;
+/** Between the ⋯ button and whatever stands above the tab bar now (the steering chip, Enter). */
+function placeZoom() {
+  zoomPlacedAt = performance.now();
+  const box = root.getBoundingClientRect();
+  const { top, height } = fitSlider(box.height, byId('tools-toggle').getBoundingClientRect().bottom - box.top + 12, footer.getBoundingClientRect().top - box.top - 8);
+  zoomSlider.style.setProperty('--zoom-top', `${top}px`);
+  zoomSlider.style.setProperty('--zoom-h', `${height}px`);
 }
-for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) lookThumb.addEventListener(name, e => { if (e.pointerId === looking?.id) endLook(); });
-lookThumb.addEventListener('click', () => {
-  if (lookMoved <= 4) showNotice({ title: 'Look around', detail: 'Hold this button and drag: all the way round, up to the sky or down. The party keeps its way. In a fight the view circles the fight; in Peaceful View it looks anywhere.' });
-  lookMoved = 0;
+const tool = createToolMode({
+  start(mode) {
+    byId('tool-hint').textContent = mode === 'look' ? 'Drag anywhere to look around' : 'Slide to zoom';
+    toolBar.setAttribute('aria-label', mode === 'look' ? 'Look around' : 'Zoom');
+    toolBar.hidden = false;
+    if (mode === 'zoom') { zoomSlider.hidden = false; placeZoom(); zoomBar.sync(); return; }
+    dragging = undefined; steer = 0;
+    lookFight = world.fighting;
+    root.classList.add('looking');
+    world.lookPress();
+  },
+  end(mode) {
+    toolBar.hidden = true;
+    if (mode === 'zoom') { zoomBar.drop(); zoomSlider.hidden = true; return; }
+    dragging = undefined;   // the rest of that drag does not steer
+    root.classList.remove('looking');
+    world.lookRelease();
+  },
 });
+lookTool.addEventListener('click', () => {
+  sfx('select');
+  if (!world.mayLook) { showNotice({ title: 'Can\u2019t look around just now', detail: 'Try again when this scene is over.' }); return; }
+  tool.start('look');
+});
+zoomTool.addEventListener('click', () => { sfx('select'); tool.start('zoom'); });
+byId('tool-done').addEventListener('click', () => { sfx('select'); tool.end(); });
+/** Each frame: a panel, a building or the title puts the tool away; so does what takes the camera from looking around. */
+function stepTool() {
+  if (!tool.mode) return;
+  if (!playing || sheet.open || world.interior) { tool.end(); return; }
+  if (tool.mode === 'zoom') {
+    if (performance.now() - zoomPlacedAt > 200 && !zoomBar.held) placeZoom();
+    zoomBar.sync();
+    return;
+  }
+  const fighting = world.fighting;
+  if (lookOver({ fighting: lookFight }, { fighting, peaceful: world.peacefulView, free: world.mayLook })) tool.end();
+  lookFight = fighting;
+}
 
 function showTalkLog() {
   const m = PixelModal('Journal', { className: 'talk-log' });
@@ -3227,11 +3228,12 @@ function showTalkLog() {
 canvas.addEventListener('pointerdown', e => {
   if (dragging || !e.isPrimary || pinch.size > 1) return;
   canvas.setPointerCapture(e.pointerId);
-  dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+  dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), moved: 0 };
 });
 canvas.addEventListener('pointermove', e => {
   if (dragging?.id !== e.pointerId) return;
   dragging.moved = Math.max(dragging.moved, Math.hypot(e.clientX - dragging.x, e.clientY - dragging.y));
+  if (tool.mode === 'look') { world.lookDrag(e.clientX - dragging.lx, e.clientY - dragging.ly); dragging.lx = e.clientX; dragging.ly = e.clientY; return; }
   // Inside castles and dungeons the party walks itself; drags don't steer there.
   steer = world.interior ? 0 : Math.max(-1, Math.min(1, (e.clientX - dragging.x) / 45));
 });
@@ -3242,8 +3244,9 @@ function release(e: PointerEvent) {
     const r = canvas.getBoundingClientRect();
     // A quick tap during a chest reveal skips it (the reward is already granted).
     if (world.revealing) world.skipReveal();
+    // Looking around, a short drag is no order to walk somewhere: only the double tap is left.
     // CSS px per logical px, so world taps can keep hit areas finger-sized (fieldtap.ts).
-    else if (world.tap((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320, r.width / 180)) { save(); refreshHud(); }
+    else if (tool.mode !== 'look' && world.tap((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320, r.width / 180)) { save(); refreshHud(); }
     else if (!world.interior && performance.now() - lastTap < 350) { world.toggleZoom(); lastTap = 0; }
     else lastTap = performance.now();
   }
@@ -3259,7 +3262,7 @@ window.addEventListener('keydown', e => {
   }
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
-window.addEventListener('blur', () => { keys.clear(); steer = 0; dragging = undefined; endLook(); });
+window.addEventListener('blur', () => { keys.clear(); steer = 0; dragging = undefined; });
 
 let previous = performance.now();
 function updateActivity() {
@@ -3286,7 +3289,7 @@ function updateActivity() {
     keys.clear();
     steer = 0;
     dragging = undefined;
-    endLook();
+    if (tool.mode === 'look') tool.end();
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
     hiddenAt = Date.now();
@@ -3496,8 +3499,8 @@ function frame(now: number) {
     syncHoldChip();
     syncDoor();
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
-    peacefulView.hidden = zoomThumb.hidden = lookThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
-    if (inside) endLook();
+    peacefulView.hidden = zoomTool.hidden = lookTool.hidden = inside;   // interiors keep their own camera
+    stepTool();
     measureWorldChrome();
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext({ ...musicContextOf(world.ambience), peacefulView: world.peacefulView });

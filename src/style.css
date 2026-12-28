@@ -231,41 +231,59 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:has(#notice:not([hidden])) .steer { visibility: hidden; }
 /* A chest spotted behind an open panel would sit, dimmed, where the toast goes. */
 #game:has(#sheet[open]) .spot-cue { visibility: hidden; }
-/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom, peaceful view, share on X): one dark strip,
-   as wide as the gear button above it and flush with the same right edge (Todd 2026-12-22: "clean up the
-   top right corner"). It follows the HUD's height. The touch area reaches past the strip's sides (::after). */
+/* The HUD tools (Todd 2026-12-27): one ⋯ button under the HUD, as wide as the gear above it and flush with the same
+   right edge; it opens a list of the tools by name. The touch area reaches past the button's sides (::after). */
 .hud-tools {
-  position: absolute; top: calc(100% + 3 * var(--px)); right: calc(var(--sa-right) + var(--pad)); width: var(--hud-btn);
-  display: flex; flex-direction: column; pointer-events: none;
+  position: absolute; top: calc(100% + 3 * var(--px)); right: calc(var(--sa-right) + var(--pad)); width: var(--hud-btn); z-index: 8;
+  pointer-events: none;
 }
-.hud-tool {
-  pointer-events: auto; position: relative; display: grid; place-items: center; width: 100%; height: 40px; padding: 0;
-  border: 0; background: none; color: inherit;
+.tools-toggle, .hud-tool {
+  pointer-events: auto; position: relative; padding: 0; border: 0; background: none; color: inherit;
   cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
+.tools-toggle { display: grid; place-items: center; width: 100%; height: 40px; }
+.tools-toggle::after { content: ''; position: absolute; inset: -4px -14px -4px -20px; }
+.tools-toggle[aria-expanded="true"] { color: #ffe38b; }
+.tools-toggle[aria-expanded="true"], .hud-tool:active, #peaceful-view[aria-pressed="true"] { background: var(--win-gold); }
+.tools-toggle.got { animation: talk-got .45s ease-out; }
+@keyframes talk-got { 30% { transform: scale(1.25); } }
+/* The list and the volume sliders drop from ⋯; a short screen scrolls them. */
+.tools-list, .audio-mixer { position: absolute; top: calc(100% + 2 * var(--px)); right: calc(-3 * var(--px)); pointer-events: auto; }
+.tools-list { width: 178px; }
+.hud-tool { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: calc(3 * var(--px)); width: 100%; min-height: 44px; padding: 0 calc(3 * var(--px)); text-align: left; font: 700 var(--fs-s)/1.2 var(--font); }
+.hud-tool > :first-child { justify-self: center; color: #aab4dc; }
 .hud-tool + .hud-tool { border-top: 1px solid rgba(255, 255, 255, .16); }
-.hud-tool::after { content: ''; position: absolute; inset: 0 -14px 0 -20px; }
-.hud-tool[hidden] { display: none; }
-#peaceful-view { color: #aab4dc; }
-#look-around, #share-x, #audio-mix { color: #aab4dc; }
-#look-around.held { color: #ffe38b; }
-#audio-mix[aria-expanded="true"] { color: #ffe38b; background: var(--win-gold); }
-/* The volume sliders open beside the strip, level with their button and below the encounter label. */
-.audio-mixer {
-  position: absolute; top: 123px; right: calc(100% + 2 * var(--px)); z-index: 1; width: 200px;
-  padding: calc(2 * var(--px)) calc(4 * var(--px)); pointer-events: auto;
-}
-.audio-mixer[hidden] { display: none; }
+#peaceful-view[aria-pressed="true"], #peaceful-view[aria-pressed="true"] > svg { color: #ffe38b; }
+.tool-on { font-style: normal; }
+#peaceful-view:not([aria-pressed="true"]) .tool-on { display: none; }
+.audio-mixer { width: 200px; padding: calc(2 * var(--px)) calc(4 * var(--px)); }
 .mixer-row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; font: 700 var(--fs-s)/1.2 var(--font); }
 .mixer-row + .mixer-row { margin-top: var(--px); }
 .mixer-row output { color: var(--gold-hi); font-variant-numeric: tabular-nums; }
 .mixer-row input { grid-column: 1 / -1; width: 100%; height: 36px; margin: 0; accent-color: var(--gold); cursor: pointer; touch-action: none; }
-#peaceful-view[aria-pressed="true"] { color: #ffe38b; }
-#peaceful-view[aria-pressed="true"], .hud-tool:active, .hud-tool.held { background: var(--win-gold); }
-.hud-tool.got { animation: talk-got .45s ease-out; }
-@keyframes talk-got { 30% { transform: scale(1.25); } }
+/* Zoom: a tall slider at mid-height, in the tools' own column (--tool-space), so cards and banners keep off it. */
+.zoom-slider {
+  position: absolute; top: var(--zoom-top, 30%); right: calc(var(--sa-right) + var(--pad)); width: 44px; height: var(--zoom-h, 38%); z-index: 5;   /* main.ts placeZoom */
+  display: flex; flex-direction: column; touch-action: none;
+}
+.zoom-slider button { flex: none; height: 44px; padding: 0; border: 0; background: none; color: var(--gold-hi); font: 700 24px/1 var(--font); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.zoom-slider button:active { background: var(--win-gold); }
+.zoom-track { position: relative; flex: 1; margin: 14px 0; cursor: grab; touch-action: none; }
+.zoom-track::before { content: ''; position: absolute; inset: -4px 50%; width: 6px; margin-left: -3px; background: #10102a; box-shadow: 0 0 0 1px rgba(255, 255, 255, .22); }
+.zoom-track::after { content: ''; position: absolute; inset: -14px -6px -14px -20px; }
+.zoom-knob { position: absolute; left: 50%; bottom: 0; width: 32px; height: 22px; margin: 0 0 -11px -16px; background: var(--gold); border: var(--px) solid var(--ink); box-shadow: inset var(--px) var(--px) 0 var(--gold-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--gold-lo); }
+.zoom-track.held .zoom-knob { filter: brightness(1.15); }
+.zoom-track:focus-visible { outline: var(--px) solid var(--gold); }
+/* What the tool that is on asks for, and Done: in the steering hint's slot. */
+.tool-bar {
+  width: fit-content; margin: 0 auto calc(4 * var(--px)); padding: var(--px) var(--px) var(--px) calc(5 * var(--px));
+  display: flex; align-items: center; gap: calc(5 * var(--px)); font: 700 var(--fs-s)/1.25 var(--font); pointer-events: auto;
+}
+#game:has(#tool-bar:not([hidden])) .steer { display: none; }
+#game:has(#sheet[open]) :is(.hud-tools, .zoom-slider, .tool-bar) { visibility: hidden; }
+#game[data-ov="world"]:has(#zoom-slider:not([hidden])) .notice-dock { right: calc(var(--pad) + var(--tool-space)); }
+#game.looking #world { cursor: move; }
 .talk-fly { position: fixed; z-index: 50; pointer-events: none; image-rendering: pixelated; transform-origin: center; }
-#game:has(#sheet[open]) .hud-tools { visibility: hidden; }
 /* The talk log (a PixelModal): newest first, who and what, then where and when, then what was said. */
 .talk-log .tl-list { list-style: none; margin: 0; padding: 0; }
 .talk-log .tl-item { padding: calc(2 * var(--px)) 0 calc(3 * var(--px)); border-bottom: var(--px) solid rgba(255, 255, 255, .12); }
@@ -1039,7 +1057,7 @@ body.map-full .map-stage .map-tap { position: absolute; z-index: 4; left: max(10
 /* On its way back into the world only X (and Back) still answer. */
 .map-homing .map-full-col, .map-homing .map-route-chip, .map-homing .map-search { pointer-events: none; }
 .map-homing .map-full-col > * { pointer-events: none; }
-#game.map-fading .hud, #game.map-fading .controls { opacity: calc(1 - var(--map-fade, 0)); }
+#game.map-fading :is(.hud, .controls, .zoom-slider) { opacity: calc(1 - var(--map-fade, 0)); }
 body.map-leaving #sheet, body.map-leaving .scrim { opacity: 0; transition: opacity .28s ease-in; }
 .map-pinch-hint { position: absolute; z-index: 3; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%);
   white-space: nowrap; pointer-events: none; padding: calc(2 * var(--px)) calc(4 * var(--px)); opacity: 0;

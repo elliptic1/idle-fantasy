@@ -1,5 +1,5 @@
-// talk-zoom (2026-12-13): the World HUD's top-right cluster (talk log + one-thumb zoom). Boots the real
-// game at phone size (412x915) and saves: the HUD, the talk log open, and the view after a thumb drag up
+// talk-zoom (2026-12-13): the World HUD's top-right cluster (the journal and the zoom slider, picked from the ⋯ menu). Boots the real
+// game at phone size (412x915) and saves: the HUD, the talk log open, and the view after dragging the slider up
 // (zoom out) and down (zoom in).
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/talk-zoom-shot.mjs [outdir] [prefix]
 import { createServer } from 'vite';
@@ -31,11 +31,11 @@ try {
   await page.evaluate(() => { const w = window.__idle.world; w.nextEnemy = 1e9; w.enemy = null; w.zoomGoal = 0; });
   await page.waitForTimeout(Number(process.env.WAIT ?? 6000));
   await shot(page, 'hud');
-  const zoom = await page.$('#zoom-thumb');
+  const zoom = await page.$('#zoom-knob');
   if (zoom) {
-    const b = await zoom.boundingBox();
-    const x = b.x + b.width / 2, y = b.y + b.height / 2;
+    await page.click('#tools-toggle'); await page.click('#zoom-tool');
     const drag = async (dy) => {
+      const b = await zoom.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
       await page.mouse.move(x, y); await page.mouse.down();
       for (let k = 1; k <= 12; k++) { await page.mouse.move(x, y + dy * k / 12); await page.waitForTimeout(40); }
       await page.mouse.up();
@@ -50,6 +50,7 @@ try {
     await page.waitForTimeout(2000);
     console.log('zoom after down-drag', await page.evaluate(() => window.__idle.world.zoomLevel), 'saved', await page.evaluate(() => localStorage.getItem('idle-fantasy.zoom')));
     await shot(page, 'zoom-in');
+    await page.click('#tool-done');
   }
   const log = await page.$('#talk-log');
   if (log) {
@@ -61,7 +62,7 @@ try {
       const n = L.talkLog(window.__idle.game).length;
       if (n < 3) L.logTalk(window.__idle.game, { name: 'Mira', kind: 'Innkeeper', where: 'Lanternfall', lines: [{ who: 'Mira', text: 'Your usual table is free! Stew is on, and the beds are aired.' }] }, Date.now() - 7 * 60_000);
     });
-    await log.click();
+    await page.click('#tools-toggle'); await log.click();
     await page.waitForTimeout(800);
     await shot(page, 'log-open');
     await page.evaluate(async () => { const B = await import('/src/ui/backstack.ts'); B.handleBack(); });

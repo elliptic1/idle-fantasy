@@ -47,34 +47,41 @@
       <div id="spot-cue" class="spot-cue" aria-live="polite" hidden></div>
       <!-- FPS readout (Settings > FPS meter): frames per second, quality level, draw distance. -->
       <div id="fps" class="fps-meter" aria-hidden="true" hidden></div>
-      <!-- talk-zoom (Todd 2026-12-13): a small cluster under the top-right buttons. The talk log, and a
-           one-thumb zoom (press and drag up to see more, down to come closer; tap: near <-> wide). -->
+      <!-- The HUD tools (Todd 2026-12-27): one ⋯ button under the gear opens a list of them by name
+           (src/ui/hudTools.ts). Look around and Zoom then stay on until Done (#tool-bar, #zoom-slider). -->
       <div class="hud-tools px-panel px-panel--dark" data-overlay="avoid">
-        <button id="talk-log" class="hud-tool" type="button" aria-label="Journal: what the party found and heard"><i class="px-icon px-icon--journal" aria-hidden="true"></i></button>
-        <button id="zoom-thumb" class="hud-tool" type="button" aria-label="Zoom: drag up to see more, down to come closer. Tap to switch between near and wide."><i class="px-icon px-icon--zoom" aria-hidden="true"></i></button>
-        <button id="look-around" class="hud-tool" type="button" aria-label="Look around: hold and drag to turn the view. The party keeps its way." title="Hold and drag to look around">
-          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
-            <path fill="currentColor" fill-rule="evenodd" d="M7 4h6v1h2v1h2v2h1v1h1v2h-1v1h-1v2h-2v1h-2v1H7v-1H5v-1H3v-2H2v-1H1V9h1V8h1V6h2V5h2zM7 6v1H5v2H4v2h1v2h2v1h6v-1h2v-2h1V9h-1V7h-2V6zM8 8h4v4H8z"/>
-          </svg>
+        <button id="tools-toggle" class="tools-toggle" type="button" aria-label="Tools: journal, zoom, look around, peaceful view, share, volume" aria-expanded="false" aria-controls="tools-list">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M2 8h4v4H2zM8 8h4v4H8zM14 8h4v4h-4z"/></svg>
         </button>
-        <button id="peaceful-view" class="hud-tool" type="button" aria-label="Peaceful view" aria-pressed="false" title="Keep your zoom and hear battles in the distance">
-          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
-            <path fill="currentColor" d="M8 2H5v2H3v3H2v6h2v3h3v2h7v-2h3v-3h1v-2h-3v2h-5v-2H8V9H6V5h2zM15 2h-2v2h-2v2h2v2h2V6h2V4h-2z"/>
-          </svg>
-        </button>
-        <button id="share-x" class="hud-tool" type="button" aria-label="Share what just happened on X" title="Share what just happened on X">
-          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
-            <path fill="currentColor" d="M9 2h2v2h2v2h2v2h-2V7h-2v6H9V7H7v1H5V6h2V4h2zM3 10h3v2H5v4h10v-4h-1v-2h3v8H3z"/>
-          </svg>
-        </button>
-        <button id="audio-mix" class="hud-tool" type="button" aria-label="Volume: rain, music and battle sounds" aria-expanded="false" aria-controls="audio-mixer" title="Volume: rain, music and battle sounds">
-          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
-            <path fill="currentColor" d="M9 3h2v14H9v-2H7v-2H2V7h5V5h2zM13 7h2v6h-2zM15 3h2v2h-2zM17 5h2v10h-2zM15 15h2v2h-2z"/>
-          </svg>
-        </button>
+        <div id="tools-list" class="tools-list px-panel px-panel--dark" role="group" aria-label="Tools" data-overlay="avoid" hidden>
+          <button id="talk-log" class="hud-tool" type="button" title="What the party found and heard">
+            <i class="px-icon px-icon--journal" aria-hidden="true"></i><span>Journal</span>
+          </button>
+          <button id="zoom-tool" class="hud-tool" type="button" title="See more or come closer with a slider">
+            <i class="px-icon px-icon--zoom" aria-hidden="true"></i><span>Zoom</span>
+          </button>
+          <button id="look-around" class="hud-tool" type="button" title="Drag anywhere to turn the view. The party keeps its way.">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" fill-rule="evenodd" d="M7 4h6v1h2v1h2v2h1v1h1v2h-1v1h-1v2h-2v1h-2v1H7v-1H5v-1H3v-2H2v-1H1V9h1V8h1V6h2V5h2zM7 6v1H5v2H4v2h1v2h2v1h6v-1h2v-2h1V9h-1V7h-2V6zM8 8h4v4H8z"/></svg><span>Look around</span>
+          </button>
+          <button id="peaceful-view" class="hud-tool" type="button" aria-pressed="false" title="Keep your zoom and hear battles in the distance">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M8 2H5v2H3v3H2v6h2v3h3v2h7v-2h3v-3h1v-2h-3v2h-5v-2H8V9H6V5h2zM15 2h-2v2h-2v2h2v2h2V6h2V4h-2z"/></svg><span>Peaceful view</span><em class="tool-on" aria-hidden="true">On</em>
+          </button>
+          <button id="share-x" class="hud-tool" type="button" title="Share what just happened on X">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M9 2h2v2h2v2h2v2h-2V7h-2v6H9V7H7v1H5V6h2V4h2zM3 10h3v2H5v4h10v-4h-1v-2h3v8H3z"/></svg><span>Share</span>
+          </button>
+          <button id="audio-mix" class="hud-tool" type="button" aria-expanded="false" aria-controls="audio-mixer" title="Rain, music and battle sounds">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M9 3h2v14H9v-2H7v-2H2V7h5V5h2zM13 7h2v6h-2zM15 3h2v2h-2zM17 5h2v10h-2zM15 15h2v2h-2z"/></svg><span>Volume</span>
+          </button>
+        </div>
         <div id="audio-mixer" class="audio-mixer px-panel px-panel--dark" role="group" aria-label="Volume" data-overlay="avoid" hidden></div>
       </div>
     </header>
+    <!-- Zoom (the HUD tools): see more at the top, closer at the bottom; the map is not on it. -->
+    <div id="zoom-slider" class="zoom-slider px-panel px-panel--dark" role="group" aria-label="Zoom" data-overlay="avoid" hidden>
+      <button id="zoom-out" type="button" aria-label="See more">−</button>
+      <div id="zoom-track" class="zoom-track" role="slider" tabindex="0" aria-orientation="vertical" aria-label="Zoom out" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="zoom-knob" class="zoom-knob"></i></div>
+      <button id="zoom-in" type="button" aria-label="Closer">+</button>
+    </div>
     <div id="loot-card" class="loot-card px-panel" role="status" hidden></div>
     <!-- Todd 2026-12-12: event notices slide up out of the tab bar as a slim banner, never over the party. -->
     <div class="notice-dock"><div id="notice" class="notice px-panel" role="status" hidden></div></div>
@@ -83,6 +90,8 @@
       <button id="steer-hold" class="steer-hold px-panel px-panel--dark" type="button" hidden data-overlay="avoid" aria-label="Holding the steered heading. Tap to let the party roam."><span class="sh-arrow" aria-hidden="true">➜</span><span class="sh-label">Heading north</span><em class="sh-time">3:00</em><span class="sh-x" aria-hidden="true">✕</span><i class="sh-bar" aria-hidden="true"></i></button>
       <!-- Todd 2026-12-16: standing in a town, port or castle, a clear way inside (World.door). -->
       <button id="town-door" class="steer-hold town-door px-panel px-panel--gold" type="button" hidden data-overlay="avoid"><span class="sh-arrow" aria-hidden="true">🚪</span><span class="td-label">Enter</span></button>
+      <!-- The HUD tool that is on (look around or zoom): what to do, and Done. -->
+      <div id="tool-bar" class="tool-bar px-panel px-panel--dark" role="group" hidden data-overlay="avoid"><span id="tool-hint" role="status"></span><button id="tool-done" class="px-btn px-btn--gold" type="button">Done</button></div>
       <div class="steer px-panel px-panel--dark" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
       <div id="hint" class="hint px-panel px-panel--gold" role="status" hidden></div>
       <nav aria-label="Expedition" class="tabs px-panel">

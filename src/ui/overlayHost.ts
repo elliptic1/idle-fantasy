@@ -135,7 +135,8 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       const hint = hintOverBar ? null : visibleRect(hintEl);
       const controls = visibleRect(q('.controls'));
       // Behind a panel's scrim the world's buttons cannot be pressed, so only the surface itself matters.
-      const floaters = surface === 'sheet' || surface === 'hero' || mapFull ? [] : allVisible(root, WORLD_FLOATERS);
+      // The zoom slider has the tools' column to itself: every message is narrower beside it (style.css).
+      const floaters = surface === 'sheet' || surface === 'hero' || mapFull ? [] : allVisible(root, WORLD_FLOATERS, el => el.matches('.zoom-slider'));
       const mapControls = mapFull ? allVisible(document, ['.map-full-col', '.map-fab-exit', '.map-search', '.map-tap', '.map-pinch-hint']) : [];
       const cardRect = visibleRect(card);
 

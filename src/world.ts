@@ -57,6 +57,7 @@ import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, spriteFacing, walkGate } from './bigworld/facing';
 import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
 import { clearance, LookAround, lookCam, lookSky, raised, wrapRad } from './bigworld/lookaround';
+import { ZOOM_OCTAVE, zoomFrom, zoomPlace } from './bigworld/zoomscale';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { mountainLanding, rescueParty, unstuckSpot } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
@@ -288,7 +289,7 @@ const SHARD_REACH = 4;
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
-/** Seconds a logged speech bubble stays up past its usual time, before it flies into the talk-log button (Todd 2026-12-15). */
+/** Seconds a logged speech bubble stays up past its usual time, before it flies into the HUD tools' ⋯ button (Todd 2026-12-15). */
 export const TALK_LINGER = 2;
 /** Interior speech bubbles keep below this (logical px): the HUD stats, place and quest lines sit above. */
 const BUBBLE_TOP = 74;
@@ -472,7 +473,7 @@ export interface Signals {
   scoutMap?: () => void;
   /** 2026-12-22: the map's terrain round the party, to lay over the ground on the way up to the map (mapfade.ts). */
   mapSheets?: () => readonly Sheet[];
-  /** A logged speech bubble ran out (or was tapped away): it flies into the talk-log button from here (logical canvas px). */
+  /** A logged speech bubble ran out (or was tapped away): it flies into the HUD tools' ⋯ button from here (logical canvas px). */
   talked?: (rect: { x: number; y: number; w: number; h: number }) => void;
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
   armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean; /** Town reputation discount (0..0.12). */ discount?: number }) => void;
@@ -853,7 +854,7 @@ export class World {
    */
   private bodyUp: V3 | null = null;
   private readonly loose = looseCam();
-  /** The look-around button (lookaround.ts): turns and tilts what is drawn, never camUp or the heading. */
+  /** Looking around (lookaround.ts): turns and tilts what is drawn, never camUp or the heading. */
   private readonly look = new LookAround();
   /** The view turned with the look-around this frame. */
   private lookTurn = false;
@@ -3504,7 +3505,7 @@ export class World {
     const size = s ? sizeOf(s) : spriteSize(spec.h * PLACE_PX * ARRIVAL_SCALE), ring = ringOf(size);
     const alt = s ? s.alt0 : Math.max(0, this.chart.altAt(q.p));
     // Which way the party stands from it; the camera looks at the landmark from behind the party.
-    // (From the chase view, not one turned by the look-around button: that swings back as the moment begins.)
+    // (From the chase view, not one turned by looking around: that swings back as the moment begins.)
     const base = this.camUp ?? this.heading;
     const from = angle(q.p, pos) * RADIUS, side = from > 0.3 ? bearingTo(q.p, pos) : tangent(q.p, [-base[0], -base[1], -base[2]]);
     let shot: Shot | null = null;
@@ -5019,7 +5020,7 @@ export class World {
 
   /** [talk-zoom] Into the talk log (talk-log.ts): who said what, here (the town inside one, else the region), now. */
   private heard(name: string, kind: string, said: string[]) {
-    // Todd 2026-12-15: what people say stays TALK_LINGER s longer, then flies into the talk-log button.
+    // Todd 2026-12-15: what people say stays TALK_LINGER s longer, then flies into the HUD tools' ⋯ button.
     const b = this.inside ? this.inside.bubble : this.talk;
     if (b && !b.logged) { b.logged = true; b.t += TALK_LINGER; }
     logTalk(this.game, { name, kind: kind.charAt(0).toUpperCase() + kind.slice(1), where: this.inside?.plan.name ?? this.placeName ?? '', lines: said.map(text => ({ who: name, text })) });
@@ -6054,8 +6055,7 @@ export class World {
       this.scout.nudge(-Math.log2(f), held);
       return;
     }
-    this.zoomGoal = clamp(this.zoomGoal - Math.log2(f) * 0.8, ZOOM_CHASE, 1);
-    try { localStorage.setItem(ZOOM_KEY, String(Math.round(this.zoomGoal * 100) / 100)); } catch { /* private mode */ }
+    this.setZoom(this.zoomGoal - Math.log2(f) * ZOOM_OCTAVE);
   }
   /** Double tap: close <-> wide (from the low chase camera, back to close). */
   toggleZoom() {
@@ -6069,6 +6069,19 @@ export class World {
     const from = this.zoomGoal;
     const to = from > 0.5 || from < -0.05 ? 0 : 1;
     this.zoomBy(Math.pow(2, (from - to) / 0.8));
+  }
+  /** Where the camera is heading on the zoom slider's scale (zoomscale.ts). */
+  get zoomPlace() { return zoomPlace(this.flight?.zoom ?? this.zoomGoal, this.scout.goal); }
+  /** The zoom slider: straight to `place`, never on to the map. `held`: under the thumb, else it stays there. */
+  zoomTo(place: number, held = false) {
+    if (this.inside) return;
+    const { zoom, level } = zoomFrom(place);
+    if (this.flight) { this.flight.viewReady = this.flight.zoomed = true; this.flight.zoom = zoom; } else this.setZoom(zoom);
+    this.scout.nudge(level - this.scout.goal, held);   // even by 0: it is the player's choice now, not to be undone when a fight ends
+  }
+  private setZoom(zoom: number) {
+    this.zoomGoal = clamp(zoom, ZOOM_CHASE, 1);
+    try { localStorage.setItem(ZOOM_KEY, String(Math.round(this.zoomGoal * 100) / 100)); } catch { /* private mode */ }
   }
   /** Two-finger drag (logical px, up negative) climbs or descends the scout camera (t419u). */
   scoutDrag(dy: number) {
@@ -6183,12 +6196,12 @@ export class World {
   /** Screen row of the party's feet: PARTY_Y in the chase view; up high or looking around, the ground at its depth. */
   private feetRow(cam = this.camera) { return this.scout.up || this.look.on ? rowAt(cam, cam.dp, 0) : PARTY_Y; }
 
-  /** The look-around button (main.ts): down, dragged by CSS px, up. */
+  /** Looking around (main.ts): on, dragged by CSS px, done. */
   lookPress() { this.look.press(); }
   lookDrag(dx: number, dy: number) { this.look.drag(dx, dy); }
   lookRelease() { this.look.release(); }
   /** May the player look around? Not while a scene has the camera, nor on the way to the map. */
-  private get mayLook() {
+  get mayLook() {
     return !this.inside && !this.arrival && !this.chat && !this.opening
       && !this.defeat && !this.campScene.on && !this.campScene.shown && !this.lookout && !this.vscene && this.scout.level <= LEVEL.high + 0.05;
   }
@@ -6932,7 +6945,7 @@ export class World {
 
   /**
    * Once a frame, before drawing: a logged bubble drawn last frame that is gone now (ran out, tapped
-   * away, or someone else spoke) flies into the talk-log button (main.ts), copied off the canvas
+   * away, or someone else spoke) flies into the HUD tools' ⋯ button (main.ts), copied off the canvas
    * while last frame is still on it.
    */
   private flyToLog() {

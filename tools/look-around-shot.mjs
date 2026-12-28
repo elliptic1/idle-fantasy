@@ -1,6 +1,6 @@
-// The look-around button (Todd 2026-12-26, lookaround.ts): boots the real game at phone size, holds the real
-// #look-around button and drags it, and saves the view turned, tilted up to the zenith and down, by night and
-// by day, on foot and in the airship, and after letting go (which must be the view it started from).
+// Looking around (Todd 2026-12-26, lookaround.ts): boots the real game at phone size, picks Look around from the
+// ⋯ menu, drags the world, and saves the view turned, tilted up to the zenith and down, by night and
+// by day, on foot and in the airship, and after Done (which must be the view it started from).
 // Prints each shot's yaw, pitch and heading, and what a frame costs at rest and while spinning; exit 1 on a
 // page error or a view that does not come back.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/look-around-shot.mjs [outdir]
@@ -110,7 +110,7 @@ try {
     // Waits run on the game's own clock: a busy machine may draw a few frames a second.
     const game = async secs => { const t = await page.evaluate(() => window.__idle.world.clock); await page.waitForFunction(t => window.__idle.world.clock > t, t + secs, { timeout: 240000 }); };
     await game(8);
-    const box = await page.locator('#look-around').boundingBox(), x0 = box.x + box.width / 2, y0 = box.y + box.height / 2;
+    const x0 = 400, y0 = 450, pick = async () => { await page.click('#tools-toggle'); await page.click('#look-around'); }, done = () => page.click('#tool-done');
     const state = () => page.evaluate(() => {
       const w = window.__idle.world, c = w.camera, deg = r => Math.round(r * 1800 / Math.PI) / 10;
       return { yaw: deg(w.look.yaw), pitch: deg(w.look.pitch), lift: +w.look.lift.toFixed(2), body: deg(w.bodyRel), face: w.partyFace, deck: w.deck ? deg(w.deck.yaw) : undefined, hy: Math.round(c.hy), f: Math.round(c.f), party: Math.round(w.feetRow()), heading: [...w.heading], camUp: [...w.camUp], pos: [...w.pos], notice: !document.getElementById('notice').hidden };
@@ -120,6 +120,7 @@ try {
     for (const [name, yaw = 0, pitch = 0] of shots) {
       const looks = !!(yaw || pitch);
       if (looks) {
+        await pick();
         await page.mouse.move(x0, y0); await page.mouse.down();
         await page.mouse.move(x0 + yaw / 0.8, y0 - pitch / 0.7, { steps: 12 });
       }
@@ -130,16 +131,16 @@ try {
       if (looks && (Math.abs(((s.yaw - yaw + 540) % 360) - 180) > 1 || Math.abs(s.pitch - pitch) > 1)) { bad++; console.error(`${set}-${name}: asked ${yaw}/${pitch}, got ${s.yaw}/${s.pitch}`); }
       const turned = angle(s.heading, rest.heading).toFixed(2), cam = angle(s.camUp, rest.camUp).toFixed(2);
       console.log(`${set}-${name}`, JSON.stringify({ ...s, heading: undefined, camUp: undefined, pos: undefined }), `heading moved ${turned}°, chase camera ${cam}°`);
-      if (looks) { await page.mouse.up(); await game(1.2); }
+      if (looks) { await page.mouse.up(); await done(); await game(1.2); }
       if (!looks && (s.yaw || s.pitch || s.lift !== 1 || s.hy !== rest.hy || s.f !== rest.f)) { bad++; console.error(`${set}-${name}: not at rest`, JSON.stringify(s)); }
     }
     // What a frame costs: drawing only, at rest and with the thumb going round and up and down.
     const cost = async spin => {
       await page.evaluate(() => { const w = window.__idle.world; if (!window.__cost) { const d = w.draw.bind(w); w.draw = () => { const t = performance.now(); d(); window.__cost.push(performance.now() - t); }; } window.__cost = []; });
-      if (spin) { await page.mouse.move(x0, y0); await page.mouse.down(); }
+      if (spin) { await pick(); await page.mouse.move(x0, y0); await page.mouse.down(); }
       const t0 = Date.now();
       for (let i = 0; Date.now() - t0 < 6000; i++) { if (spin) await page.mouse.move(x0 - 150 + 150 * Math.cos(i / 9), y0 + 70 * Math.sin(i / 13)); await page.waitForTimeout(16); }
-      if (spin) await page.mouse.up();
+      if (spin) { await page.mouse.up(); await done(); }
       return page.evaluate(() => { const c = window.__cost.sort((a, b) => a - b); return `median ${c[c.length >> 1].toFixed(1)} ms, p95 ${c[Math.floor(c.length * 0.95)].toFixed(1)} ms (${c.length} frames, quality ${window.__idle.world.quality.lvl})`; });
     };
     console.log(`${set} frame at rest: ${await cost(false)}`);

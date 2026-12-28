@@ -1,4 +1,4 @@
-// The HUD's top-right corner (Todd 2026-12-22): Shop, gear, Hurry, quest bar and the tool strip share one right
+// The HUD's top-right corner (Todd 2026-12-22): Shop, gear, Hurry, quest bar and the ⋯ button share one right
 // edge, and nothing overlaps. Saves a shot at three phone widths; exit 1 when an edge is off.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/hud-corner-shot.mjs [outdir]
 import { createServer } from 'vite';
@@ -29,10 +29,10 @@ try {
       const show = (id, text) => { const e = document.getElementById(id); e.hidden = false; if (text) { e.querySelector('span').textContent = text[0]; e.querySelector('.dest-eta').textContent = text[1]; } };
       show('dest', ['→ Hearthstead armory', ' · 1 h 37 min']); show('hurry');
       const t = document.getElementById('quest-tracker'); if (t) { t.hidden = false; t.textContent ||= '✦ Visit the Tier 8 armory in Hearthstead'; }
-      const els = ['settings', 'shop', 'gems', 'dest', 'hurry', 'quest-tracker', 'talk-log', 'zoom-thumb', 'look-around', 'peaceful-view', 'audio-mix'].map(id => document.getElementById(id));
+      const els = ['settings', 'shop', 'gems', 'dest', 'hurry', 'quest-tracker', 'tools-toggle'].map(id => document.getElementById(id));
       els.push(document.querySelector('.hud-tools'));
       const box = Object.fromEntries(els.filter(Boolean).map(e => { const b = e.getBoundingClientRect(); return [e.id || 'tools', [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10)]; }));
-      return { box, iconFits: ['talk-log', 'zoom-thumb', 'look-around', 'peaceful-view', 'audio-mix'].every(id => { const p = document.getElementById(id), i = p.firstElementChild.getBoundingClientRect(), b = p.getBoundingClientRect(); return i.left >= b.left && i.right <= b.right && i.top >= b.top && i.bottom <= b.bottom; }) };
+      return { box, iconFits: ['tools-toggle'].every(id => { const p = document.getElementById(id), i = p.firstElementChild.getBoundingClientRect(), b = p.getBoundingClientRect(); return i.left >= b.left && i.right <= b.right && i.top >= b.top && i.bottom <= b.bottom; }) };
     });
     await page.screenshot({ path: `${out}/${width}.png`, clip: { x: 0, y: 0, width, height: 330 } });
     // The tightest line: a danger warning, the goal, its travel time and Hurry together.
@@ -46,7 +46,7 @@ try {
     await page.screenshot({ path: `${out}/${width}-danger.png`, clip: { x: 0, y: 0, width, height: 330 } });
     const right = r.box.settings[2], b = r.box;
     const off = ['hurry', 'quest-tracker', 'tools'].filter(k => b[k] && Math.abs(b[k][2] - right) > 1);
-    if (Math.abs(b.tools[0] - b.settings[0]) > 1) off.push('strip width');
+    if (Math.abs(b.tools[0] - b.settings[0]) > 1) off.push('button width');
     if (b.dest[2] > b.hurry[0] || b.gems[2] > b.shop[0]) off.push('overlap');
     if (!r.iconFits) off.push('icon outside its button');
     if (tight.spill > 0 || tight.overlap) off.push('danger line');
