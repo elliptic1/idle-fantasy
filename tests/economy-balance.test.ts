@@ -41,11 +41,12 @@ test('defensePower: armor defends, weapons do not; the game is left untouched', 
   assert.ok(Math.abs(E.defensePower(g) - E.partyPower(g)) < 1e-9, 'armor in step with weapons: the old defence');
   const before = JSON.stringify(g.gear), d0 = E.defensePower(g);
   assert.equal(JSON.stringify(g.gear), before, 'rows restored');
-  for (let h = 0; h < 4; h++) g.gear[h * 3].level += 40;
-  assert.ok(E.partyPower(g) > d0 + 0.5, 'weapon upgrades raise power');
+  // (2026-12-27: gear tops out near +60%, so tier 5 to tier 8 is a ninth of a level of power, not a level and a half.)
+  for (let h = 0; h < 4; h++) g.gear[h * 3] = { tier: 8, level: 60 };
+  assert.ok(E.partyPower(g) > d0 + 0.1, 'weapon upgrades raise power');
   assert.ok(Math.abs(E.defensePower(g) - d0) < 1e-9, '...but not defence');
-  for (let h = 0; h < 4; h++) g.gear[h * 3 + 1].level += 40;
-  assert.ok(E.defensePower(g) > d0 + 0.5, 'armor upgrades raise defence');
+  for (let h = 0; h < 4; h++) g.gear[h * 3 + 1] = { tier: 8, level: 60 };
+  assert.ok(E.defensePower(g) > d0 + 0.1, 'armor upgrades raise defence');
 });
 
 test('livePain: a foe of the party\'s level always lands real hits, full armor helps a lot but never makes it free', () => {
@@ -58,13 +59,15 @@ test('livePain: a foe of the party\'s level always lands real hits, full armor h
   assert.ok(lifted > even * 0.4 && lifted < even * 0.7, `lifted foe: ${(lifted / even).toFixed(2)} of an even hit (was ${(E.foePain(g, E.encounterLevel(0, L), 1) / even).toFixed(2)})`);
   // Piling on armor: diminishing, and never under the floor.
   const armored = party(); armored.gear.forEach((r, i) => { if (i % 3 === 1) { r.tier = 8; r.level = 150; } });
-  const a = E.livePain(armored, L, 1);
-  assert.ok(a < even * 0.6, `full armor helps a lot (${(a / even).toFixed(2)})`);
+  // (Armor is worth up to +60% since 2026-12-27, twice over: as defence, and as HP: economy.armorGuard.)
+  const a = E.livePain(armored, L, 1) * E.armorGuard(armored, 0, L) / E.armorGuard(g, 0, L);
+  assert.ok(a < even * 0.8, `full armor helps a lot (${(a / even).toFixed(2)})`);
   assert.ok(a >= even * E.THREAT_FLOOR, 'but a level-matched foe is never free');
   // Weapons bought with chest gold no longer shrink the hits.
   const sword = party(); sword.gear.forEach((r, i) => { if (i % 3 === 0) r.level = 150; });
   assert.ok(Math.abs(E.livePain(sword, L, 1) - even) < 1e-12, 'weapon upgrades do not soak hits');
-  assert.ok(E.foePain(sword, L, 1) < even * 0.1, '(the old formula: near-immunity)');
+  // (The offline formula used to count weapons: a pile of them made the party nearly immune.)
+  assert.ok(Math.abs(E.foePain(sword, L, 1) - even) < 1e-9, 'nor while away');
 });
 
 test('live fights at the party\'s level hurt: noticeable damage, and a Great foe takes a big bite', () => {
@@ -119,13 +122,13 @@ test('chests outside only where treasure is kept: no landmark, wonder, volcano, 
   assert.ok(STASH_CHANCE <= 0.05, 'a hidden cache in the wilds is a rare surprise');
 });
 
-// 2026-12-25: "Upgrade best" valued offence and rewards only. Tier 6 armor reaches the speed cap on its own, so
-// from then on the button never bought armor again, although armor is what takes the hits (livePain above).
-test('Upgrade best keeps the armor in pace with the weapons, also past the speed cap', () => {
+// 2026-12-25: "Upgrade best" valued offence and rewards only, so late in the game the button never bought armor,
+// although armor is what takes the hits (livePain above).
+test('Upgrade best keeps the armor in pace with the weapons', () => {
   const g = party(58, 8, 20); g.renown = 9;
   const dps = E.partyDps(g);
   g.gear[1].level++;
-  assert.equal(E.partyDps(g), dps, 'tier 8 armor is at the speed cap: a level adds no offence');
+  assert.equal(E.partyDps(g), dps, 'armor adds no offence');
   g.gear[1].level--;
   assert.ok(E.upgradeValue(g, 1) > 0, 'and is still worth buying (defence)');
   g.gold = 200_000;
@@ -139,13 +142,15 @@ test('late game (the casual day-14 save): a boss of the party\'s own power is an
   const [{ g }] = saves([14]);
   assert.ok(Math.abs(E.defensePower(g) - E.partyPower(g)) < 0.2, `defence ${E.defensePower(g).toFixed(2)} vs offence ${E.partyPower(g).toFixed(2)} (it was 0.2 to 0.7 behind)`);
   const avg = (xs: number[]) => xs.reduce((a, v) => a + v, 0) / xs.length;
-  // Twelve fights: single ones swing from 24% to 89%, so four said little (10 of 12 won before and after 2026-12-27).
-  const boss = Array.from({ length: 12 }, (_, k) => k).map(k => fight(g, E.partyPower(g), 1, k, 3));
-  const three = [0, 1, 2, 3].map(k => fight(g, dangerForLevel(E.partyLevel(g)), 3, k));
+  // A real boss (2026-12-27): it used to be a giant plain foe, which a 30 s limit cut off with a few % of its HP left,
+  // so the count said how close to the limit the party was, not whether it could win.
+  const boss = Array.from({ length: 12 }, (_, k) => k).map(k => fight(g, E.partyPower(g), 1, k, 3, true));
+  const three = Array.from({ length: 12 }, (_, k) => k).map(k => fight(g, dangerForLevel(E.partyLevel(g)), 3, k));
   console.log(`  day-14 party: a guardian at its power takes ${(avg(boss.map(f => f.lost)) * 100).toFixed(0)}% (won ${boss.filter(f => f.won).length}/12), a group of three at its level ${(avg(three.map(f => f.lost)) * 100).toFixed(0)}%`);
   // With the armor behind it lost 75% and two of the four fights, with a KO in every one.
   assert.ok(boss.filter(f => f.won).length >= 9, 'the party wins most even boss fights');
   assert.ok(avg(boss.map(f => f.lost)) > 0.2 && avg(boss.map(f => f.lost)) < 0.55, `it costs a real share of the party's HP (${(avg(boss.map(f => f.lost)) * 100).toFixed(0)}%)`);
   // An ordinary own-level group took 52% a fight; it still has to hurt (Todd 2026-12-14).
+  assert.ok(three.every(f => f.won), 'own-level groups are beaten');
   assert.ok(avg(three.map(f => f.lost)) > 0.1 && avg(three.map(f => f.lost)) < 0.4, `a group of three: ${(avg(three.map(f => f.lost)) * 100).toFixed(0)}%`);
 });

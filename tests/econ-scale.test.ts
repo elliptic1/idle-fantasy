@@ -35,8 +35,8 @@ test('kills give XP and no gold', () => {
   const g = E.newGame(0, 4242);
   g.level = 4;
   // No Thief in the party: Steal is a skill that lifts a few coins, not a kill reward.
-  // Lv 10 heroes (under the Lv 12 cap) against Lv 4 foes (hero scale ~18): no level gap, full XP; the gear wins it.
-  for (const h of g.heroes) { h.level = 10; h.job = 0; }
+  // Lv 12 heroes in the first lands (g.land 0): strong enough for danger 4 foes, and those lands still teach them something.
+  for (const h of g.heroes) { h.level = 12; h.job = 0; }
   g.gear.forEach(r => { r.level = 160; r.tier = 6; });
   const signals = new Proxy({}, { get: () => noop }) as never;
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);

@@ -2,13 +2,14 @@
 // stat bars"). Pure: every number comes from economy.ts, the same formulas battles use.
 //   HP   heroHp
 //   ATK  attack (weapon, level, job milestones reached, class change)
-//   DEF  armor rating: armor level and tier (x1.6 a tier) times the armor/weapon balance (armorEdge)
-//   SPD  swings per second (1 / interval: armor, speed perk, job speed)
+//   DEF  100 for plain light armor, more by the armor's bonus (economy.gearBonus, what livePain's defence
+//        grows by) and for heavy armor, less for robes (ARMOR_CLASS_DAMAGE)
+//   SPD  swings per second (1 / interval: hero level, speed perk, job speed)
 //   MAG  spell power: ATK times the job's magic multiplier
 // Each bar is filled against the strongest hero in the party for that stat (so roles read at a
 // glance: the Knight's DEF bar is long, the Black Mage's MAG bar is), never below a sliver.
-import { armorEdge, attack, format, heroHp, interval, type Game } from '../economy';
-import { jobOf } from '../jobs/data';
+import { attack, format, gearBonus, heroHp, interval, type Game } from '../economy';
+import { ARMOR_CLASS_DAMAGE, jobOf } from '../jobs/data';
 
 export type StatKey = 'HP' | 'ATK' | 'DEF' | 'SPD' | 'MAG';
 export interface HeroStat { key: StatKey; value: number; text: string; frac: number }
@@ -17,11 +18,10 @@ export const STAT_KEYS: readonly StatKey[] = ['HP', 'ATK', 'DEF', 'SPD', 'MAG'];
 const MIN_FRAC = 0.06;
 
 export function statValue(g: Game, i: number, k: StatKey): number {
-  const a = g.gear[i * 3 + 1];
   switch (k) {
     case 'HP': return heroHp(g, i);
     case 'ATK': return attack(g, i);
-    case 'DEF': return 10 * (1 + 0.16 * (a.level - 1)) * 1.6 ** (a.tier - 1) * armorEdge(g, i);
+    case 'DEF': return 100 * (1 + gearBonus(g.gear[i * 3 + 1])) / ARMOR_CLASS_DAMAGE[jobOf(g.heroes[i].job).armorClass];
     case 'SPD': return 1 / interval(g, i);
     case 'MAG': return attack(g, i) * jobOf(g.heroes[i].job).mag;
   }

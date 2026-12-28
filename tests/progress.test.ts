@@ -9,6 +9,8 @@ import * as E from '../src/economy';
 import { dangerAt, DANGER_MAX } from '../src/bigworld/gen';
 import { awayThenSpend, simulate } from '../tools/progress';
 
+/** XP two weeks away paid the day-7 save before gear stopped short of +60% (2026-12-27). */
+const AWAY_XP_BEFORE: Record<number, number> = { 7: 4974, 1337: 6961 };
 for (const seed of [7, 1337]) {
   test(`casual 30 days (seed ${seed}): day 1 / 7 / 14 / 30 milestones`, () => {
     const { milestones, saves } = simulate(seed, 30, [1, 7, 14, 30]);
@@ -24,7 +26,8 @@ for (const seed of [7, 1337]) {
     // Day 14: past half way in levels, well out into the world. (s > 0.35: with trails cut through the
     // ranges (mountains pass 4) places and story stops shift and seed 7 is at 37% on day 14, still
     // 100% by day 30; seed 1337 is unchanged in range.)
-    assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.35 && d14.s < 0.98, JSON.stringify(d14));
+    // (Renown 7: the lands of Lv 37-54 are up to 0.3 danger milder since the Lv 36 wall came down, 2026-12-27.)
+    assert.ok(d14.renown >= 7 && d14.renown <= 10 && d14.s > 0.35 && d14.s < 0.98, JSON.stringify(d14));
     // Day 30: at the antipode, around its foes' level (no cap: the falloff holds it), just strong enough for it.
     assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
     assert.ok(Math.min(...d30.lv) >= 62 && Math.max(...d30.lv) <= 76, `day 30 heroes Lv ${d30.lv.join('/')} (was capped at 65)`);
@@ -40,8 +43,10 @@ for (const seed of [7, 1337]) {
     assert.ok(Math.max(...a.g.heroes.map(h => h.level)) <= E.foeLevel(E.xpFoeLevel(a.g, a.g.level)) + E.XP_GAP_ZERO);
     // (2026-12-10 XP rebalance: offline banking is smaller now, exploring pays the bulk, so the bank
     // buys a level or two across the party rather than one for every hero.)
-    const lvSum = (g: E.Game) => g.heroes.reduce((t, h) => t + h.level, 0);
-    assert.ok(lvSum(a.g) > lvSum(saves.get(7)!), 'the bank still buys levels');
+    const lvSum = (g: E.Game) => g.heroes.reduce((t, h) => t + h.level + (h.xp ?? 0) / E.levelCost(h.level), 0);
+    assert.ok(lvSum(a.g) > lvSum(saves.get(7)!) + 4, `the bank still buys levels: ${lvSum(saves.get(7)!).toFixed(1)} -> ${lvSum(a.g).toFixed(1)}`);
+    // (Todd 2026-12-27: time away has to stay worth it: economy.awayPace.)
+    assert.ok(a.p.xp >= 0.9 * AWAY_XP_BEFORE[seed], `two weeks away pay ${a.p.xp} XP, ${AWAY_XP_BEFORE[seed]} before`);
     assert.ok(E.partyPower(a.g) < dangerAt(1) - 1.5, `P ${E.partyPower(a.g).toFixed(2)} cannot take on the antipode`);
     assert.ok(E.partyPower(a.g) < d14.P, 'two weeks away is worth less than a week of play');
   });

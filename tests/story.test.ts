@@ -69,10 +69,12 @@ for (const seed of [7, 42]) {
 }
 
 test('offline and idle are not quite enough: a player who never spends, or never comes back, does not finish', () => {
-  const ns = simulateStory(7, 20, 'nospend');
+  const ns = simulateStory(7, 36, 'nospend');
   assert.equal(ns.finished, null);
-  // (distance levels, 2026-12-12: quest 4's site is a Lv 2 ring, so even an unspent party can do it)
-  assert.ok(ns.legs.length <= 4, `never-spending player finished ${ns.legs.length} quests`);
+  // (2026-12-27: gear adds up to +60%, not x120, and heroes level up by themselves, so not spending costs about two
+  // weeks instead of stopping the party at quest 4: the last quest falls on day 46, the spender's on day 30.)
+  assert.ok(ns.legs.length < MAIN.length, `never-spending player finished ${ns.legs.length} quests`);
+  assert.ok(!ns.legs[7] || ns.legs[7].day > 31, `never-spending player's quest 8 on day ${ns.legs[7]?.day.toFixed(1)}, when the spender's story is over`);
   const idle = simulateStory(7, 34, 'idle');
   assert.equal(idle.finished, null);
   assert.ok(idle.legs.length < MAIN.length - 3, `idle player finished ${idle.legs.length} quests`);

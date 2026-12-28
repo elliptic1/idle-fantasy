@@ -40,6 +40,10 @@ export const FOUND_SHOWN = 4;
 
 const MINUS = '\u2212';
 const signed = (v: number, body: string) => `${v < 0 ? MINUS : '+'}${body}`;
+/** A size with as many decimals as it needs to be seen: "1,240", "8.4", "0.07". One upgrade of late gear is a small step, never "same stats". */
+export const fine = (v: number) => v >= 9.95 ? format(Math.round(v)) : v >= 0.095 ? String(Math.round(v * 10) / 10) : String(Math.round(v * 100) / 100);
+/** A share as a percentage: 0.524 -> "52.4%". */
+export const percent = (share: number) => { const p = Math.abs(share) * 100; return `${p >= 0.095 ? Math.round(p * 10) / 10 : fine(p)}%`; };
 
 /** The stats that change for the hero of row `slot` when it wears `tier` (and `level`), zero changes left out. */
 export function statDeltas(g: Game, slot: number, tier: number, level = g.gear[slot].level): StatDelta[] {
@@ -51,11 +55,10 @@ export function statDeltas(g: Game, slot: number, tier: number, level = g.gear[s
   for (const key of ['HP', 'ATK', 'DEF', 'SPD', 'MAG'] as const) {
     const d = statValue(after, hero, key) - statValue(g, hero, key);
     if (key === 'SPD') { if (Math.abs(d) >= 0.005) add(key, d, signed(d, `${Math.abs(d).toFixed(2)}/s`)); continue; }
-    const r = Math.round(d);
-    if (r !== 0) add(key, r, signed(r, format(Math.abs(r))));
+    if (Math.abs(d) >= 0.005) add(key, d, signed(d, fine(Math.abs(d))));
   }
-  const l = Math.round((luck(after, hero) - luck(g, hero)) * 100);
-  if (l !== 0) add('LUCK', l, signed(l, `${Math.abs(l)}%`));
+  const l = luck(after, hero) - luck(g, hero);
+  if (Math.abs(l) >= 0.00005) add('LUCK', l * 100, signed(l, percent(l)));
   return out;
 }
 

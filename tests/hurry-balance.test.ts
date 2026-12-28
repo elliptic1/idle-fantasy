@@ -33,7 +33,7 @@ test('Hurry counts savings without spending them, then pays the frozen quote on 
   w.dest = { id: p.id, name: p.name, p: p.p };
   g.land = g.level = danger(7, w.p, home);
   g.renown = 8;
-  g.heroes.forEach(h => h.level = 47);
+  g.heroes.forEach(h => h.level = 46);
   g.gear.forEach(r => { r.level = 26; r.tier = 6; });
   earnGems(g, 1000);
   const before = structuredClone(g);

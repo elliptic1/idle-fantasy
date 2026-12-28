@@ -50,7 +50,7 @@ export function saves(days = [3, 7, 14], seed = 7) {
 // ---- fights -------------------------------------------------------------------------------------------
 export interface Fight { won: boolean; wiped: boolean; lost: number; ko: number; rounds: number }
 /** One live fight from full HP against `n` foes (lead of `size`) at encounter level `level`. */
-export function fight(party: any, level: number, n: number, seed: number, size = 1): Fight {
+export function fight(party: any, level: number, n: number, seed: number, size = 1, boss = false): Fight {
   const g = structuredClone(party);
   g.seed = 1000 + seed; g.hp = 1; g.vitals = undefined; g.bag = { potions: 0, feathers: 0 }; g.totalKills = Math.max(g.totalKills, 50);
   const w = new World({ getContext: () => stub } as never, g, signals()) as any;
@@ -61,7 +61,7 @@ export function fight(party: any, level: number, n: number, seed: number, size =
     const slots = FG.groupSlots(Array.from({ length: n }, (_, k) => look(k).size))!;
     group = Array.from({ length: n }, (_, k) => ({ look: look(k), name: 'Foe', side: slots[k].side, fwd: slots[k].fwd }));
   }
-  w.startBattle({ p: w.ahead(1.2, 0), look: look(0), name: 'Foe', boss: false, level, group });
+  w.startBattle({ p: w.ahead(1.2, 0), look: look(0), name: 'Foe', boss, level, group });
   const b = w.battle, jb = w.jobs;
   let ko = 0, wiped = false, minHp = 1;
   for (let f = 0; f < 15 * 600 && w.battle; f++) {

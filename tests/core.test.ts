@@ -196,7 +196,7 @@ test('fights hurt: damage scales with level, offence and defence both matter', (
   assert.ok(E.fightDamage(g, P + 0.5, 2) > 0.7, 'a great foe above the party nearly wipes it');
   assert.ok(E.fightDamage(g, P - 1.5, 1) < 0.01, 'the party floor is safe');
   const before = E.fightDamage(g, 2, 1);
-  g.gear[1].tier = 3; g.gear[4].tier = 3; g.gear[7].tier = 3; g.gear[10].tier = 3;
+  for (const i of [1, 4, 7, 10]) g.gear[i] = { tier: 8, level: 45 };   // +52%: gear tops out near +60% since 2026-12-27
   assert.ok(E.fightDamage(g, 2, 1) < before * 0.6, 'armor reduces damage');
 });
 
@@ -400,8 +400,8 @@ test('rounds: speed order, no one-shots, guardian check unchanged, underpowered 
   const C = await import('../src/combat');
   const E = await import('../src/economy');
   const g = E.newGame(0, 5);
-  // Speed order: an armored hero acts before slower ones; the foe is actor 4.
-  g.gear[2 * 3 + 1].tier = 4;
+  // Speed order: a higher-level hero acts before slower ones (levels bring speed, not armor); the foe is actor 4.
+  g.heroes[2].level = 20;
   const order = C.turnOrder(g, 0, 0, false, []);
   assert.equal(order.length, 5);
   assert.equal(order[0], 2);
@@ -415,7 +415,7 @@ test('rounds: speed order, no one-shots, guardian check unchanged, underpowered 
   assert.equal(C.roundSim(g, 1, true, E.BOSS_TIME) * C.BOSS_ROUNDS, E.BOSS_TIME);
   // A fresh party deep in region 6 takes heavy hits; at par far lighter.
   const weak = E.newGame(0, 5);
-  assert.ok(C.foeHit(weak, 6, 1, 0, 1) > 3 * C.foeHit(g, 0, 1, 0, 1));
+  assert.ok(C.expectedFight(weak, 6, 'normal').hit > 3 * C.expectedFight(g, 0, 'normal').hit);
 });
 
 test('treasure reveal: timings by rarity, sounds, skip, cancel', async () => {

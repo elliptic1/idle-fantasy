@@ -57,7 +57,8 @@ test('field camps: found by id, drawn in their chunk, unlocked like any camp', (
 test('away at the edge of its strength: a run of defeats costs a tenth of the gold once, not every time', () => {
   const seed = 1337, home = planet(seed).spawn, g = E.newGame(0, seed);
   g.world = freshWorld(seed);
-  g.heroes.forEach(h => { h.level = 24; }); g.gear.forEach(r => { r.tier = 3; });
+  // (Lv 22: with the 2026-12-27 gear curve a Lv 24 party is beaten only once on this road.)
+  g.heroes.forEach(h => { h.level = 22; }); g.gear.forEach(r => { r.tier = 3; });
   g.gold = 100_000;
   let p = home, f = tangent(home, [0.3, 1, 0.2]);
   while (danger(seed, p, home) < E.partyPower(g) + 0.5) { const n = walk(p, f, 5000); p = n.p; f = n.f; }

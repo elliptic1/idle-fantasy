@@ -1,7 +1,7 @@
 // Per-fight job layer (docs/jobs-design.md §5): hero HP, statuses, cooldowns, foe turns and the
 // effect of each AI choice. world.ts still decides when heroes act, the fight timer and rewards;
 // it asks act() what a hero does and foeStep() when the foe strikes.
-import { eff, partyPower, type Game } from '../economy';
+import { armorGuard, eff, partyPower, type Game } from '../economy';
 import type { Element, Spell } from '../content';
 import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, rankedName, type Ability } from './data';
 import { isMagic } from '../content';
@@ -411,7 +411,7 @@ export class JobBattle {
     const blocked = this.protectTurns > 0;
     // Pool mode: the pool damage since the last turn lands on one hero (x4: one of four shares);
     // protect already scaled the pool via painScale(). Standalone mode uses the threat estimate.
-    let frac = (pool ? this.acc * 4 : this.threat) * ARMOR_CLASS_DAMAGE[job.armorClass] / job.hp;
+    let frac = (pool ? this.acc * 4 : this.threat) * ARMOR_CLASS_DAMAGE[job.armorClass] / job.hp * armorGuard(g, target, this.foe.level);
     this.acc = 0;
     if (covered) frac *= this.coverK;
     if (blocked) { if (!pool) frac *= this.protectK; this.protectTurns--; }

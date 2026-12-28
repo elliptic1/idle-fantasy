@@ -4,13 +4,14 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { gearDetails } from '../src/ui/gearDetails';
 import { statValue } from '../src/ui/heroStats';
+import { fine, percent } from '../src/ui/foundGear';
 
 const game = () => E.newGame(0, 7);
 
 test('each slot shows the stats it drives on its hero', () => {
   const g = game();
   assert.deepEqual(gearDetails(g, 3).stats.map(s => s.key), ['ATK', 'MAG']);
-  assert.deepEqual(gearDetails(g, 4).stats.map(s => s.key), ['HP', 'DEF', 'SPD']);
+  assert.deepEqual(gearDetails(g, 4).stats.map(s => s.key), ['HP', 'DEF']);
   assert.deepEqual(gearDetails(g, 5).stats.map(s => s.key), ['LUCK']);
   const x = gearDetails(g, 4);
   assert.equal(x.heroName, E.heroNames[1]);
@@ -28,12 +29,12 @@ test('bonus: none for a plain item, otherwise the real difference', () => {
   g.gear[1] = { level: 6, tier: 3 };
   g.gear[2] = { level: 6, tier: 3 };
   const atk = gearDetails(g, 0).stats[0];
-  assert.equal(atk.bonus, `+${E.format(Math.round(E.attack(g, 0) - before))}`);
+  assert.equal(atk.bonus, `+${fine(E.attack(g, 0) - before)} (+15%)`);
   assert.equal(atk.value, E.format(Math.round(E.attack(g, 0))));
-  assert.equal(gearDetails(g, 1).stats[0].bonus, `+${E.format(Math.round(E.heroHp(g, 0) - hp))}`);
-  assert.match(gearDetails(g, 1).stats[2].value, /^\d\.\d\d\/s$/);
+  assert.equal(gearDetails(g, 1).stats[0].bonus, `+${fine(E.heroHp(g, 0) - hp)} (+15%)`);
+  assert.equal(gearDetails(g, 1).stats[1].bonus!.split(' ')[1], '(+15%)');
   const luck = gearDetails(g, 2).stats[0];
-  assert.equal(luck.value, `+${Math.round(E.luck(g, 0) * 100)}%`);
+  assert.equal(luck.value, `+${percent(E.luck(g, 0))}`);
   assert.equal(luck.bonus, luck.value);
 });
 
@@ -43,7 +44,7 @@ test('next level matches the stat change after raising the level', () => {
   assert.equal(next.level, 2);
   const before = statValue(g, 0, 'ATK');
   g.gear[0].level = 2;
-  assert.equal(next.deltas.find(d => d.key === 'ATK')!.delta, Math.round(statValue(g, 0, 'ATK') - before));
+  assert.ok(Math.abs(next.deltas.find(d => d.key === 'ATK')!.delta - (statValue(g, 0, 'ATK') - before)) < 1e-9);
 });
 
 test('at the level cap and the top tier there is nothing next', () => {

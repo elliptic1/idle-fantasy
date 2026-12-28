@@ -3,7 +3,7 @@
 // NOTE FOR THE BIG-WORLD LEAD (design §4.5, stage g): the enemy-damage, hero-HP, regen and
 // wipe numbers in this file are a stand-in so Todd can see monsters fight back and wipes
 // happen on fix-gold-hud today. They are deliberately isolated here. When §4.5's party HP /
-// toughness math lands, replace foeHit(), heroMaxHp(), regen() and the wipe constants with
+// toughness math lands, replace regen() and the wipe constants with
 // it and keep the round scheduler (turnOrder, roundSim, battleHp) plus world.ts's
 // per-action loop and party.ts's presentation hooks (queueTurn / queueFoeTurn).
 // Offline and timeskip math (economy.rates / idleRewards) is untouched and stays fast.
@@ -13,13 +13,11 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, combatLevel, eff, homeHp, normalPain, fightRounds, livePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpGap, xpMinutes, type Game } from './economy';
+import { armorGuard, attack, BOSS_TIME, combatLevel, eff, homeHp, normalPain, fightRounds, livePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpGap, xpMinutes, type Game } from './economy';
 import { ARMOR_CLASS_DAMAGE, jobOf } from './jobs/data';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
 export const ROUND_SIM = 1.15;
-/** Reference normal-fight length (sim seconds), for foeHit's strain (the standalone jobs path). */
-const BASE_FIGHT = 3.47;
 /** Guardians: the old 40 s limit becomes this many rounds (each round = BOSS_TIME / BOSS_ROUNDS sim seconds). */
 export const BOSS_ROUNDS = 10;
 /**
@@ -130,7 +128,7 @@ export function heroActionDamage(g: Game, i: number, sim: number, spellPower: nu
 
 // ---- turn order ---------------------------------------------------------------------------
 // Foe speed by archetype (ARCHETYPES in art.ts), scaled up by region so later foes keep pace
-// with heroes whose armor makes them faster. Heroes' speed is 1 / interval (armor + Knights).
+// with heroes, who quicken as they level. Heroes' speed is 1 / interval (hero level, job + Knights).
 export const FOE_SPEED = [0.75, 0.9, 1.25, 1.35, 0.7, 1.45, 1.1, 0.85, 1.2, 0.6, 0.65, 0.95, 1.15, 1.05, 1.0, 1.1];
 export function foeSpeed(archetype: number, region: number, boss: boolean) {
   return (boss ? 1 : FOE_SPEED[archetype] ?? 1) * (1 + 0.2 * region);
@@ -165,25 +163,6 @@ export function attackName(archetype: number, boss: boolean) { return boss ? 'Fu
 // ---- hero HP (INTERIM) ----------------------------------------------------------------------------
 /** Each hero's HP as a fraction of max. Not saved: a reload starts the party fresh. */
 export const partyHp = new Float32Array([1, 1, 1, 1]);
-const STURDY = [1.25, 1.35, 0.85, 0.8];   // Warrior, Knight, Rogue, Arcanist
-/** Max HP shown in numbers (hits are fractions of it). Grows with level and the armor row. */
-export function heroMaxHp(g: Game, i: number) {
-  const h = g.heroes[i], armor = g.gear[i * 3 + 1];
-  return Math.round((40 + 11 * (h.level - 1)) * STURDY[h.job] * (1 + 0.04 * (armor.level - 1)) * 1.3 ** (armor.tier - 1));
-}
-
-/** Fraction of the struck hero's max HP one foe hit takes. */
-const HIT = 0.13;
-const SIZE_HIT = [0, 1, 1.3, 0.5];   // a guardian's 2-3 blows each hit softer
-export function foeHit(g: Game, region: number, size: number, target: number, jitter: number, scale = 1) {
-  // How far the party is behind its region: 1 at par, 2 means fights take twice as long.
-  // Hits grow with its square root, like the round count, so HP lost per fight ~ pressure.
-  const strain = Math.sqrt(Math.min(16, monsterHp(region, 1) / partyDps(g) / BASE_FIGHT));
-  const h = g.heroes[target], armor = g.gear[target * 3 + 1];
-  const guard = 1 / (1 + 0.1 * perk(g, 1));                     // Knights shield the party
-  const defence = STURDY[h.job] * 1.12 ** (armor.tier - 1);       // armor tier hardens the hero
-  return Math.min(size === 3 ? 0.6 : 0.75, HIT * SIZE_HIT[size] * strain * guard * jitter * scale / defence);
-}
 
 export const alive = (i: number) => partyHp[i] > 0;
 export const partyDown = () => partyHp[0] <= 0 && partyHp[1] <= 0 && partyHp[2] <= 0 && partyHp[3] <= 0;
@@ -232,6 +211,6 @@ export function expectedFight(g: Game, level: number, kind: 'normal' | 'mini' | 
   const rs = roundSim(g, hp, boss, BOSS_TIME, 1);
   const rounds = hp / (partyDps(g) * rs);
   const pool = livePain(g, level, size) * (boss ? 1 : normalPain(raw));
-  const hit = g.heroes.reduce((t, h) => { const j = jobOf(h.job); return t + pool * 4 * ARMOR_CLASS_DAMAGE[j.armorClass] / j.hp; }, 0) / 4;
+  const hit = g.heroes.reduce((t, h, i) => { const j = jobOf(h.job); return t + pool * 4 * ARMOR_CLASS_DAMAGE[j.armorClass] / j.hp * armorGuard(g, i, level); }, 0) / 4;
   return { rounds, hit, roundSim: rs, hp };
 }

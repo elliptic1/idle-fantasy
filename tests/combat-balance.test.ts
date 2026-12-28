@@ -26,17 +26,17 @@ test('combat: overworld rounds at even / +30% / -30% power', () => {
 
 test('combat: dungeon floors climb gradually; at +-30% power the floor plays like the overworld', () => {
   for (const name of Object.keys(PARTIES)) {
-    const g = PARTIES[name](), P = E.partyPower(g);
+    const g = PARTIES[name](), P = E.partyPower(g), most = 3 + 2 * E.homeShare(P);   // (home foes have more HP)
     let prev = 0;
     for (let f = 0; f < 5; f++) {
       const lv = E.dungeonLevel(P, P, f), x = expectedFight(g, lv, 'normal');
-      assert.ok(x.rounds > prev && x.rounds >= 2 && x.rounds <= 3 + 1.5 * E.homeShare(P), `${name}: floor ${f + 1} ${x.rounds.toFixed(2)} rounds`);
+      assert.ok(x.rounds > prev && x.rounds >= 2 && x.rounds <= most, `${name}: floor ${f + 1} ${x.rounds.toFixed(2)} rounds`);
       prev = x.rounds;
     }
     // A floor entered over- or under-powered (entrance level set by power ratio).
     const at = (r: number) => expectedFight(g, E.dungeonLevel(levelAtRatio(P, r), P, 1), 'normal').rounds;
     assert.ok(at(1.3) < at(1) && at(1) < at(0.7), `${name}: dungeon floor follows power`);
-    assert.ok(at(1) >= 2 && at(1) <= 3 + 1.5 * E.homeShare(P) && at(1.3) >= 1.5 && at(0.7) <= 3.8 + 1.5 * E.homeShare(P));
+    assert.ok(at(1) >= 2 && at(1) <= most && at(1.3) >= 1.5 && at(0.7) <= most + 0.8);
     const mini = expectedFight(g, E.dungeonLevel(P, P, 2, 'mini'), 'mini').rounds;
     const boss = expectedFight(g, E.dungeonLevel(P, P, 4, 'boss'), 'boss').rounds;
     assert.ok(mini > prev && mini < boss, `${name}: mini-boss ${mini.toFixed(2)} between floors and boss`);

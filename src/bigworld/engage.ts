@@ -48,7 +48,7 @@ export function foeTraits(seed: number, roll: number, archetype: number): FoeTra
 }
 
 /**
- * The party's pace in a chase: its slowest hero (armour, Knights, job speed and class change all
+ * The party's pace in a chase: its slowest hero (hero level, Knights, job speed and class change all
  * count, as in combat turn order), relative to a fresh party, softened (it is a run, not a turn).
  */
 export function partyPace(g: Game) {

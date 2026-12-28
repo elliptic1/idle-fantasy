@@ -4,11 +4,11 @@
 // wears it, an Upgrade! tag) that stays about 4 s or until tapped; several play one after another;
 // loot found away or while idle is one summary card instead of a chain. Separate from the toast
 // queue (notices.ts): its own timing, its own element. Pure: no DOM (main.ts draws the card).
-import { format, gearLevel, gearType, heroNames, luck, type Game, type Row } from '../economy';
+import { gearBonus, partyLuck, gearLevel, gearType, heroNames, type Game } from '../economy';
 import { generate } from '../sprite-forge.js';
 import { itemBlurb } from './itemBlurbs';
 import { jobOf } from '../jobs/data';
-import { statValue } from './heroStats';
+import { percent } from './foundGear';
 import { rarityOf } from '../treasure';
 
 export interface ItemCard {
@@ -18,7 +18,7 @@ export interface ItemCard {
   name: string;
   rarity: string;
   color: string;
-  /** One stats line: the stat this row drives, before -> after when it is an upgrade. */
+  /** One stats line: the item's bonus to the stat this row drives, before -> after when it is an upgrade: "ATK +17% → +22%". */
   stats: string;
   /** Who can wear it: "Mira · Warrior". */
   who: string;
@@ -28,7 +28,7 @@ export interface ItemCard {
   outcome: string;
   /**
    * The reveal card's one stat line, plain and positive (Todd, 2026-12-10): the gain for an
-   * upgrade ("Luck +10%", "Attack +60"), otherwise the outcome (spares sold for gold get no card: world.ts).
+   * upgrade ("Attack +7.4%", "Party luck +1.9%"), otherwise the outcome (spares sold for gold get no card: world.ts).
    */
   line: string;
   /** About five words of flavor ("Light, warm, and lucky."). */
@@ -61,19 +61,16 @@ const STAT_WORD = { ATK: 'Attack', DEF: 'Defense', LUCK: 'Luck' } as const;
 export function itemCard(g: Game, slot: number, tier: number, name: string, outcome: string, wornTier = g.gear[slot].tier): ItemCard {
   const hero = Math.floor(slot / 3), kind = SLOT_STAT[slot % 3];
   const rar = rarityOf(tier);
-  const at = (t: number) => {
-    const row: Row = { ...g.gear[slot], tier: t };
-    const c = { ...g, gear: g.gear.map((r, i) => i === slot ? row : r) } as Game;
-    return kind === 'LUCK' ? luck(c, hero) * 100 : statValue(c, hero, kind);
-  };
-  const show = (v: number) => kind === 'LUCK' ? `+${Math.round(v)}%` : format(Math.round(v));
+  // The same bonus the gear sheet shows and fights use, over a plain item (the hero's upgrade level is kept).
+  const at = (t: number) => gearBonus({ level: g.gear[slot].level, tier: Math.max(1, t) });
+  const show = (v: number) => `+${percent(v)}`;
   const upgrade = tier > wornTier;
   const now = at(tier), was = upgrade ? at(wornTier) : now;
   const stats = upgrade ? `${kind} ${show(was)} → ${show(now)}` : `${kind} ${show(now)}`;
-  const gain = Math.round(now) - Math.round(was);
-  const plain = kind === 'LUCK' ? `${STAT_WORD[kind]} +${Math.round(now)}%` : `${STAT_WORD[kind]} ${format(Math.round(now))}`;
-  const line = !upgrade ? outcome || plain
-    : gain > 0 ? `${STAT_WORD[kind]} +${kind === 'LUCK' ? `${gain}%` : format(gain)}` : plain;
+  // What the upgrade does, not the two bonuses subtracted: the hero hits this much harder, the party earns this much more.
+  const others = partyLuck(g) - gearBonus(g.gear[slot]) / g.heroes.length;
+  const gain = kind === 'LUCK' ? (now - was) / g.heroes.length / (1 + others + was / g.heroes.length) : (1 + now) / (1 + was) - 1;
+  const line = !upgrade ? outcome || `${STAT_WORD[kind]} ${show(now)}` : `${kind === 'LUCK' ? 'Party luck' : STAT_WORD[kind]} ${show(gain)}`;
   const type = gearType(g, slot);
   const noun = generate(`${g.seed}:${slot}`, type, gearLevel({ ...g.gear[slot], tier }), tier).noun;
   return {

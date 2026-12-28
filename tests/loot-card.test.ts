@@ -22,22 +22,22 @@ test('an item card: name, rarity, one stats line, who wears it, Upgrade! when it
   const g = game();
   const up = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Heroes');
   assert.equal(up.upgrade, true);
-  assert.match(up.stats, /^ATK \d[\d,]* → \d[\d,]*$/);
+  assert.match(up.stats, /^ATK \+[\d.]+% → \+[\d.]+%$/);
   assert.equal(up.who, `${E.heroNames[0]} · ${E.jobs[g.heroes[0].job].name}`);
   assert.equal(up.rarity, 'Rare');
   const same = itemCard(g, 4, 1, 'Old Coat', 'Sold for 4 gold');
   assert.equal(same.upgrade, false);
-  assert.match(same.stats, /^DEF \d/);
-  assert.match(itemCard(g, 2, 2, 'Lucky Ring', '').stats, /^LUCK \+\d+% → \+\d+%$/);
+  assert.match(same.stats, /^DEF \+\d/);
+  assert.match(itemCard(g, 2, 2, 'Lucky Ring', '').stats, /^LUCK \+[\d.]+% → \+[\d.]+%$/);
 });
 
-test('the reveal card line is plain and positive: "Luck +10%", never "+0% →"; spares say what became of them', () => {
+test('the reveal card line is plain and positive: "Party luck +1.9%", never "+0% →"; spares say what became of them', () => {
   const g = game();
   const ring = itemCard(g, 2, 2, 'Sturdy Capelet', 'New gear!', 0);
-  assert.match(ring.line, /^Luck \+\d+%$/);
+  assert.match(ring.line, /^Party luck \+[\d.]+%$/);
   assert.doesNotMatch(ring.line, /→|\+0%/);
   const sword = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Heroes');
-  assert.match(sword.line, /^Attack \+\d[\d,]*$/);
+  assert.match(sword.line, /^Attack \+[\d.]+%$/);
   assert.match(itemCard(g, 1, 4, 'Coat', '').line, /^Defense \+\d/);
   const spare = itemCard(g, 4, 1, 'Old Coat', 'A spare: sold for 4 gold');
   assert.equal(spare.line, 'A spare: sold for 4 gold');

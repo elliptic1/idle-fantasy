@@ -29,7 +29,7 @@ export function gearDetailsView(x: GearDetails, picture: HTMLCanvasElement): HTM
   for (const s of x.stats) stats.append(el('span', 'gd-k', s.label), el('span', 'gd-v', s.value), el('span', 'gd-bonus', s.bonus ?? ''));
   const out = [top, facts, el('h3', 'gd-h', `On ${x.heroName}`), stats];
   if (x.stats.some(s => s.bonus)) out.push(el('p', 'gd-note', 'Green: gained over a plain Tier 1, Lv 1 item.'));
-  if (x.stats.some(s => s.key === 'LUCK')) out.push(el('p', 'gd-note', "Luck raises the party's XP and gold."));
+  if (x.partyLuck) out.push(el('p', 'gd-note', `The party earns extra XP and gold by its four heroes' average luck: ${x.partyLuck} now.`));
 
   const { nextLevel: lv, nextTier: up } = x;
   if (lv) out.push(el('h3', 'gd-h', `Next level (Lv ${lv.level})`), statChips(lv.deltas));

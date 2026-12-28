@@ -52,7 +52,7 @@ export interface PackState {
 
 /** A real day of income for a player who checks in once a day: a day away plus a 30-minute session. */
 export function dayIncome(g: Game): Bundle {
-  // Same as idleRewards for the away part (which also counts kills, so it is not called here).
+  // The idle rate for the away part, without what real time away adds for long fights (economy.awayPace, 2026-12-27).
   // 2026-12-10: the session earns live rewards (LIVE_XP_MULT x the idle rate), the day away is tapered.
   const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)) + 1800 * LIVE_XP_MULT;
   // t423u: away time pays XP only; gold is the few chests the walk passes plus the session's chests.

@@ -229,8 +229,13 @@ export function xpRefLevel(g: Game) {
 export function xpScale(g: Game) {
   const ref = xpRefLevel(g);
   // The pace boost ramps in with level: early on a session is mostly live play (no offline cap to make up for).
-  return (1 + (XP_PACE - 1) * Math.min(1, Math.max(0, ref - 8) / 20)) * levelCost(ref) / legacyLevelCost(ref) * earlyXp(ref);
+  return (1 + (XP_PACE - 1) * Math.min(1, Math.max(0, ref - 8) / 20)) * levelCost(ref) / legacyLevelCost(ref) * earlyXp(ref) * luckPace(ref);
 }
+/**
+ * XP that trinkets' runaway luck used to pay (+50% at Lv 28, +465% at Lv 60) and hero levels pay now that luck
+ * stops short of +60%: x1 to Lv 4, x1.8 at Lv 28, x3.7 at Lv 60. Without it the last third of the road would crawl.
+ */
+export const luckPace = (ref: number) => Math.exp(0.0235 * Math.max(0, Math.min(80, ref) - 4));
 /**
  * Early-level XP damp (Todd 2026-12-10: "a brand new game, two or three minutes in I could level
  * everybody to five and six"). The old curve's first levels were nearly free (legacyLevelCost ramps in
@@ -268,33 +273,61 @@ export function nextSpell(h: Hero): Spell | undefined {
   return skillList(h.job).find(s => h.level < s.level);
 }
 
-export function weaponMult(row: Row) {
-  return (1 + 0.14 * (row.level - 1)) * 1.5 ** (row.tier - 1);
+// ---- gear bonuses (Todd 2026-12-27: near the Starforge gear gave "+500% luck"; top out around +50-60%) --------
+/**
+ * What one piece of gear adds, for every slot alike: a weapon this share of attack, armor of defense and HP, a
+ * trinket of luck. The sheets show this very number (ui/gearDetails.ts). +5% a tier, plus a level part that
+ * starts at about +1.2% a level and flattens toward +25%: +0% for a plain item, ~+5% in the first lands, ~+21% halfway,
+ * ~+45% on reaching the Starforge, +50% at Tier 8 / Lv 31, +56% at the end-game gear cap, never +60%.
+ *
+ * Before, each slot compounded (x1.5 / x1.6 / x1.3 a tier times a line in level): x120 attack and +800% luck at
+ * the end of the game. The heroes grow into that strength themselves now (heroGrowth, heroSpeed, luckPace), at
+ * the pace a party that spends its gold used to get it (tools/story-sim.ts, tools/progress.ts), so
+ * foes, lands and saves keep their footing.
+ */
+export const TIER_BONUS = 0.05, LEVEL_BONUS = 0.25, LEVEL_BONUS_HALF = 20;
+export function gearBonus(row: Row) {
+  const n = Math.max(0, row.level - 1);
+  return TIER_BONUS * (Math.min(MAX_TIER, Math.max(1, row.tier)) - 1) + LEVEL_BONUS * n / (n + LEVEL_BONUS_HALF);
 }
+/** Attack multiplier of a weapon row. */
+export const weaponMult = (row: Row) => 1 + gearBonus(row);
+
+/** Past this level the compounding part of a hero's growth stops (number safety; play ends near Lv 70). */
+const GROWTH_TOP = 120;
+/** The compounding part of a hero's strength by level: x1 at Lv 1, x1.8 at Lv 12, x6 at Lv 28, x87 at Lv 60. Set so a party
+ * in ordinary gear is as strong as the lands of its own level from Lv 25 to the Starforge, and so the story sim still ends in
+ * about a month (tools/story-sim.ts: day 30, as before). */
+export function heroGrowth(level: number) {
+  const n = Math.max(0, Math.min(GROWTH_TOP, level) - 1);
+  return Math.exp(0.155 * n ** 1.875 / (n + 13.5));
+}
+/** Hero quickness by level: x1 at Lv 1, x1.7 at Lv 20, x2.8 from Lv 36 (it came from armor before). */
+export const heroSpeed = (level: number) => 1 + 1.8 * Math.min(1, Math.max(0, level - 1) / 35) ** 1.5;
+/** Max HP grows a little faster than attack, as it did with armor. */
+const HP_GROWTH = 1.13;
 
 export function attack(g: Game, i: number) {
   const h = g.heroes[i];
   const [b0, grow] = jobOf(h.job).atk;
   // [jobs] each job milestone tier reached above the first adds +3% attack in that job
-  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobRank(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
+  return (b0 + grow * (h.level - 1)) * heroGrowth(h.level) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobRank(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
 }
 
-/** Seconds between a hero's actions. Armor speeds the hero up; Knights speed up the party. */
+/** Seconds between a hero's actions. Levels speed the hero up; Knights speed up the party. */
 export function interval(g: Game, i: number) {
-  const armor = g.gear[i * 3 + 1];
-  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1)) * jobOf(g.heroes[i].job).spd * (isPromoted(g, i) ? CLASS_CHANGE.spd : 1);
+  const speed = heroSpeed(g.heroes[i].level) * (1 + 0.1 * perk(g, 1)) * jobOf(g.heroes[i].job).spd * (isPromoted(g, i) ? CLASS_CHANGE.spd : 1);
   return Math.max(0.35, 1.1 / Math.min(speed, 3.2));
 }
 
-/** Trinket bonus to rewards for this hero (applied as a party average). */
-export function luck(g: Game, i: number) {
-  const t = g.gear[i * 3 + 2];
-  return (0.03 * (t.level - 1)) * 1.3 ** (t.tier - 1) + 0.1 * (t.tier - 1);
-}
+/** Trinket bonus to rewards for this hero (applied as a party average: partyLuck). */
+export const luck = (g: Game, i: number) => gearBonus(g.gear[i * 3 + 2]);
+/** The party's luck: its four trinkets' average, and exactly how much more XP and gold it earns (rewardBonus). */
+export const partyLuck = (g: Game) => g.heroes.reduce((sum, _, i) => sum + luck(g, i), 0) / g.heroes.length;
 
 export function rewardBonus(g: Game) {
   const shards = Math.min(25, Math.max(0, g.world?.shards ?? 0));
-  return (1 + g.heroes.reduce((sum, _, i) => sum + luck(g, i), 0) / 4) * (1 + 0.01 * shards);
+  return (1 + partyLuck(g)) * (1 + 0.01 * shards);
 }
 
 /** Average damage multiplier from spells: every 4th action casts the best known spell. */
@@ -344,7 +377,7 @@ export function heroHp(g: Game, i: number) {
   const armor = g.gear[i * 3 + 1];
   // [jobs] 0-3 keep their stage (g) bases; other jobs scale from the job table's HP multiplier
   const base = ([44, 52, 34, 30][h.job] ?? Math.round(38 * jobOf(h.job).hp)) * (1 + 0.55 * (h.level - 1));
-  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1) * (isPromoted(g, i) ? CLASS_CHANGE.hp : 1); // [jobs] class change
+  return base * heroGrowth(h.level) ** HP_GROWTH * (1 + gearBonus(armor)) * (isPromoted(g, i) ? CLASS_CHANGE.hp : 1); // [jobs] class change
 }
 
 export const partyHp = (g: Game) => g.heroes.reduce((sum, _, i) => sum + heroHp(g, i), 0);
@@ -363,15 +396,13 @@ export function partyToughness(g: Game) {
 // normal foe dies in ~2.5 rounds and a fresh hero takes ~8 of its hits to fall.
 /** Foe attack: the same threat curve as its HP (x1.22 per zone). */
 export const foeAttack = (level: number) => 3.4 ** eff(level);
-const armorRow = (level: number, tier: number) => (1 + 0.16 * (level - 1)) * 1.6 ** (tier - 1);
 /**
- * One hero's armor edge: its armor row against an armor row matched to its weapon row (same
- * level and tier), ^0.35, within 0.7..1.4. 1 when armor keeps pace with the weapon; lagging armor
- * takes harder hits, extra armor softer ones, but it never makes a hero immune or glass.
+ * One hero's armor edge: its armor's bonus against its weapon's. 1 when armor keeps pace with the
+ * weapon; lagging armor takes harder hits, extra armor softer ones (0.63..1.6 at the very most).
  */
 export function armorEdge(g: Game, i: number) {
   const a = g.gear[i * 3 + 1], w = g.gear[i * 3];
-  return Math.max(0.7, Math.min(1.4, (armorRow(a.level, a.tier) / armorRow(w.level, w.tier)) ** 0.35));
+  return (1 + gearBonus(a)) / (1 + gearBonus(w));
 }
 export const partyEdge = (g: Game) => g.heroes.reduce((t, _, i) => t + armorEdge(g, i), 0) / g.heroes.length;
 /** Party defence on the foeAttack scale: power, times the armor edge. */
@@ -387,7 +418,8 @@ export function hitCurve(atk: number, def: number) {
 export const HIT_EVEN = 0.125;
 /**
  * Share of the party HP pool one foe turn takes (the jobs layer lands it on one hero as x4,
- * by armor class and job HP). Knights guard the party.
+ * by armor class and job HP). Knights guard the party. Armor counts here once, as defence (armorEdge): its HP bonus
+ * (armorGuard) is for live fights only, so the walk while away keeps its pacing.
  */
 export function foePain(g: Game, level: number, size: number) {
   const guard = 1 - 0.08 * perk(g, 1);
@@ -395,8 +427,8 @@ export function foePain(g: Game, level: number, size: number) {
 }
 // ---- live threat (Todd 2026-12-14: "I'm fighting monsters that are on my level ... they're not doing
 // any damage to me at all") ------------------------------------------------------------------------
-// tools/econ-sim.ts measured why. foePain's defence is the party's power, which comes mostly from its
-// WEAPONS (partyDps), and hitCurve falls with the square of the attack/defence ratio: one level of power
+// tools/econ-sim.ts measured why. foePain's defence is the party's power, which came mostly from its
+// WEAPONS (partyDps; since 2026-12-27 mostly from hero levels), and hitCurve falls with the square of the attack/defence ratio: one level of power
 // over a foe cut its hits ~12x. Gear bought with chest gold runs power a level or more ahead of the hero
 // levels, and outgrown lands lift foes to power - 1.5 (encounterLevel), so the fights the party actually
 // has took 0-2% of its HP (the casual day-3 and day-7 saves; 130-195 fights an hour, none with a KO).
@@ -426,6 +458,16 @@ export function defensePower(g: Game) {
     return partyPower(g);
   } finally { rows.forEach((r, k) => { g.gear[k] = r; }); }
 }
+/**
+ * The armor bonus foes of encounter level `level` allow for: +2% halfway out, about +22% in the Lv 45 lands, +50% by the
+ * Starforge. Early and midway that is less than a party wears, so the armor it buys there shows as softer hits.
+ */
+export const parArmor = (level: number) => 0.5 * Math.min(1, Math.max(0, level) / 9) ** 5;
+/**
+ * What hero i's own max HP does to a hit from a foe of `level`, against the armor expected there: hits are shares
+ * of max HP, so a hero with +50% HP from armor loses a third less of it than one with plain armor.
+ */
+export const armorGuard = (g: Game, i: number, level: number) => (1 + parArmor(level)) / (1 + gearBonus(g.gear[i * 3 + 1]));
 /** Live share of the party HP pool one foe turn takes (world.ts foeAction, combat.expectedFight): foePain on armor. */
 export function livePain(g: Game, level: number, size: number) {
   const guard = 1 - 0.08 * perk(g, 1);
@@ -525,11 +567,8 @@ export const OFFLINE_CHESTS = 2;
 export function chestGold(g: Game, mult = 1) {
   return Math.max(1, Math.round(goldUnit(g) * CHEST_SHARE * mult * chestBonus(g)));
 }
-/**
- * Gold-perk heroes and lucky trinkets fill chests a little fuller. Trinket luck is damped (log): on
- * the gentle t423u cost curve the full reward bonus (up to ~25x late) would snowball the Armory.
- */
-export const chestBonus = (g: Game) => (1 + 0.2 * perk(g, 0)) * (1 + 0.25 * Math.log2(Math.max(1, rewardBonus(g))));
+/** Gold-perk heroes and lucky trinkets fill chests fuller: by exactly the luck the trinkets show (2026-12-27; it was damped while luck ran to +800%). */
+export const chestBonus = (g: Game) => (1 + 0.2 * perk(g, 0)) * rewardBonus(g);
 /**
  * Chance a chest also holds a Purple Gem (t423u). It was 0.01 when the party opened a chest a minute:
  * a gem every hour or two of play. Since chests moved to ruins, dungeons and lairs (2026-12-14) it opens
@@ -1070,6 +1109,16 @@ export const EARLY_RENOWN = 3, EARLY_MAX_HOURS = 4;
 export const awayCap = (g: Game) => g.renown < EARLY_RENOWN ? EARLY_MAX_HOURS * 3600 : Infinity;
 
 /**
+ * Time away pays for the lands the party has reached, not for how long each fight there takes it: XP as if a fight
+ * took AWAY_FIGHT seconds. Until 2026-12-27 gear bought with gold ran parties well ahead of their lands, so fights while away
+ * were about that short; a party level with its lands takes ~5 s and would earn half as much overnight as it used to.
+ */
+export const AWAY_FIGHT = 1.6;
+/** At most this much more: lands a party can hardly win in (flown to, say) pay no more for being far too strong. */
+export const AWAY_PACE_MAX = 3;
+export const awayPace = (kps: number) => Math.min(AWAY_PACE_MAX, Math.max(1, 1 / kps / (TRAVEL + AWAY_FIGHT + 0.6)));
+
+/**
  * Rewards for `eff` seconds of full-rate idle play at the current encounter level. Renown (and so
  * the gear cap) never moves, XP follows the level gap (xpGap) like live play, and loot tiers are capped by level, so no amount of idle time
  * (offline or purchased) skips content.
@@ -1085,7 +1134,7 @@ export function idleRewards(g: Game, eff: number, level = g.level) {
     found.push({ slot: roll % 12, tier: lootTier(level, roll >>> 4) });
   }
   // t423u: idle time pays experience only; gold is the chests the walk passes (settleAbsence).
-  return { xp: Math.floor(eff * r.xp), gold: 0, kills, loot: found };
+  return { xp: Math.floor(eff * r.xp * awayPace(r.kps)), gold: 0, kills, loot: found };
 }
 
 // ---- purchases ----------------------------------------------------------------------

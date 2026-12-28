@@ -7,16 +7,14 @@ import { FOUND_SHOWN, foundCards, shownCount, statDeltas } from '../src/ui/found
 
 const game = () => E.newGame(0, 7);
 
-test('a found weapon changes attack (and the armor balance) for its hero only, and the text is signed', () => {
+test('a found weapon changes attack for its hero only, and the text is signed', () => {
   const g = game();
   const d = statDeltas(g, 0, 3);
   const atk = d.find(x => x.key === 'ATK')!;
   assert.ok(atk && atk.delta > 0 && atk.good);
-  assert.match(atk.text, /^ATK \+\d[\d,]*$/);
+  assert.match(atk.text, /^ATK \+\d[\d,.]*$/);
   assert.ok(!d.some(x => x.key === 'LUCK' || x.key === 'HP'), 'a weapon leaves HP and LUCK alone');
-  // A bigger weapon outpaces the armor, so DEF (armor edge) can drop: shown in red, not hidden.
-  const def = d.find(x => x.key === 'DEF');
-  if (def) { assert.equal(def.good, def.delta > 0); assert.match(def.text, /^DEF [+\u2212]\d/); }
+  assert.ok(!d.some(x => x.key === 'DEF' || x.key === 'SPD'), 'nor does it touch armor stats (live fights defend with armor alone)');
   assert.ok(d.every(x => x.delta !== 0), 'unchanged stats are skipped');
 });
 
@@ -26,15 +24,15 @@ test('the diff is the real difference: the hero stat after equipping minus befor
   const d = statDeltas(g, 0, 3).find(x => x.key === 'ATK')!;
   E.loot(g, 0, 3);
   assert.ok(E.equipFound(g, 0));
-  assert.equal(d.delta, Math.round(E.attack(g, 0) - before));
+  assert.ok(Math.abs(d.delta - (E.attack(g, 0) - before)) < 1e-9);
 });
 
-test('armor and trinkets: DEF/SPD/HP and LUCK; a worse tier shows red minus values', () => {
+test('armor and trinkets: DEF/HP and LUCK; a worse tier shows red minus values', () => {
   const g = game();
   const armor = statDeltas(g, 1, 3);
   assert.ok(armor.find(x => x.key === 'DEF' && x.good), 'armor raises DEF');
   const ring = statDeltas(g, 2, 3).find(x => x.key === 'LUCK');
-  if (ring) assert.match(ring.text, /^LUCK \+\d+%$/);
+  if (ring) assert.match(ring.text, /^LUCK \+[\d.]+%$/);
   g.gear[0].tier = 5;
   const worse = statDeltas(g, 0, 2).find(x => x.key === 'ATK')!;
   assert.equal(worse.good, false);
