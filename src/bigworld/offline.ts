@@ -4,7 +4,9 @@
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
 import { biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, partyTile, planet, structureAt, structsOfChunk, terrain, Tile, WATER, type PoiKind } from './gen';
-import { STRUCT_KINDS } from './structures';
+import { hasStructure } from './structures';
+import { FORGE_WALLS } from './starforge3d';
+import { STARFORGE_ID } from './places';
 import { LongRoute } from './route';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt, WaterKind } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
@@ -168,8 +170,8 @@ export const APPROACH_TILES = Math.round(APPROACH_SECS * SPEED);
 /** The walls round a place (structures.ts), or null for one without. */
 function wallsRound(seed: number, id: string): { p: V3; R: number } | null {
   const q = placeById(seed, id);
-  const st = q && STRUCT_KINDS.has(q.kind) ? structureAt(seed, q) : null;
-  return st ? { p: st.p, R: st.R } : null;
+  const st = q && hasStructure(q) ? structureAt(seed, q) : null;
+  return st ? { p: st.p, R: id === STARFORGE_ID ? FORGE_WALLS : st.R } : null;
 }
 /** Tiles from a place's centre where a party that skipped the trip starts its last walk: APPROACH_SECS outside its walls. */
 export const approachTiles = (seed: number, id: string) => (wallsRound(seed, id)?.R ?? 0) + APPROACH_TILES;
@@ -314,6 +316,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   /** Inside the walls of a town or castle (structures.ts). */
   const inWalls = (q: V3) => {
     const t = tileOf(q);
+    if (isleDistance(seed, q) < FORGE_WALLS + 1.5) return true;
     return structsOfChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK)).some(s => s.kind !== 'landmark' && angle(q, s.p) * RADIUS < s.R + 1.5);
   };
   /** Explore mode: tiles walked toward the current waypoint, and the most it may take (else it is given up). */

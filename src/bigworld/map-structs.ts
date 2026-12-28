@@ -4,25 +4,26 @@
 // towers, roofs and streets seen from above, at true scale once zoomed in and grown to a minimum size
 // further out, so a castle stays a castle on the map instead of turning into a dot.
 import { dot, fromFace, type V3 } from './sphere';
-import { CODE_STREET, peekStructure, STRUCT_KINDS, STRUCT_R, structTop, topOut, topRGB, rgbOut, type Structure } from './structures';
-import { placeById } from './places';
-import { structureStep } from './gen';
+import { CODE_STREET, hasStructure, peekStructure, STRUCT_R, structTop, topOut, topRGB, rgbOut, type Structure } from './structures';
+import { placeById, STARFORGE_ID } from './places';
+import { forgeFrame, forgeParts, structureStep } from './gen';
+import { FORGE_OUT, FORGE_R, forgeGround, Ground, type ForgeFrame } from './forge-ground';
 
 /**
  * Drawn wall width (map pixels; the map is 180 px across on a phone) a place grows to when its true size
  * is smaller, by tier: zoomed out, a castle is still a castle a fifth of the map across, not a dot.
  */
-export const FOOT_MIN: Record<string, number> = { hamlet: 22, town: 30, city: 36, castle: 40, ruins: 22 };
+export const FOOT_MIN: Record<string, number> = { hamlet: 22, town: 30, city: 36, castle: 40, ruins: 22, forge: 58 };
 /** Below this width (no room between neighbours) a place keeps its glyph instead of a plan. */
 export const FOOT_FLOOR = 9;
 /** Map scale (tiles per pixel) from which places near the centre are laid out for their real plans. */
 export const FOOT_LAYOUT_TPP = 24;
 
-const tierOf = (q: { kind: string; tier?: string }) => q.kind === 'castle' ? 'castle' : q.kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
+const tierOf = (q: { id: string; kind: string; tier?: string }) => q.id === STARFORGE_ID ? 'forge' : q.kind === 'castle' ? 'castle' : q.kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
 
 interface Frame { ex: V3; ey: V3; g00: number; g01: number; g11: number; det: number }
 const frames = new Map<string, Frame>();
-function frameOf(s: Structure): Frame {
+function frameOf(s: { id: string; face: number; i: number; j: number }): Frame {
   let f = frames.get(s.id);
   if (!f) {
     const a = fromFace(s.face, s.i, s.j + 0.5), b = fromFace(s.face, s.i + 1, s.j + 0.5);
@@ -51,7 +52,7 @@ export function footSize(R: number, tier: string, tpp: number, room = Infinity) 
 /** Neighbours at least this far apart (map pixels) both get plans; closer, the bigger one stands for both. */
 const SHARE_PX = 16;
 /** Which plan is placed first where places crowd: castles, then cities, towns and ports, ruins, hamlets. */
-const RANK: Record<string, number> = { castle: 0, city: 1, town: 2, ruins: 3, hamlet: 4 };
+const RANK: Record<string, number> = { forge: -1, castle: 0, city: 1, town: 2, ruins: 3, hamlet: 4 };
 
 export interface FootView { W: number; H: number; k: number; c: V3; u: V3; e: V3 }
 
@@ -78,7 +79,7 @@ export function paintFootprints(rgb: Uint8ClampedArray, kind: Uint8Array, anim: 
   const cands: { id: string; q: NonNullable<ReturnType<typeof placeById>>; x: number; y: number; tier: string }[] = [];
   for (const id of new Set(ids)) {
     const q = placeById(seed, id);
-    if (!q || !STRUCT_KINDS.has(q.kind) || dot(q.p, v.c) <= 0.05) continue;
+    if (!q || !hasStructure(q) || dot(q.p, v.c) <= 0.05) continue;
     const x = cx + dot(q.p, v.e) * k, y = cy - dot(q.p, v.u) * k;
     if (x < -60 || y < -60 || x > W + 60 || y > H + 60) continue;
     cands.push({ id, q, x, y, tier: tierOf(q) });
@@ -86,7 +87,7 @@ export function paintFootprints(rgb: Uint8ClampedArray, kind: Uint8Array, anim: 
   cands.sort((a, b) => (RANK[a.tier] ?? 5) - (RANK[b.tier] ?? 5) || Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
   const placed: { x: number; y: number; r: number }[] = [];
   // A smaller kind is never drawn bigger than a bigger kind on the same map (a town under a castle's size).
-  let cap = Infinity, capNext = Infinity, rank = -1;
+  let cap = Infinity, capNext = Infinity, rank = -9;
   for (let ci = 0; ci < cands.length; ci++) {
     const { id, q, x: px0, y: py0, tier } = cands[ci];
     const rk = RANK[tier] ?? 5;
@@ -104,6 +105,16 @@ export function paintFootprints(rgb: Uint8ClampedArray, kind: Uint8Array, anim: 
       if (d >= SHARE_PX) room = Math.min(room, 1.2 * d);
     }
     if (inside) { hidden.add(id); continue; }
+    if (tier === 'forge') {
+      const fr = forgeFrame(seed);
+      if (!fr) continue;
+      if (tpp <= FOOT_LAYOUT_TPP) for (const o of forgeParts(seed)) if (peekStructure(seed, o.id) === undefined) pending.push({ id: o.id, d: Math.hypot(px0 - cx, py0 - cy) });
+      const { px, mag } = footSize(FORGE_R, tier, tpp);
+      paintForge(rgb, anim, cloud, v, seed, fr, q.p, px / 2, mag);
+      placed.push({ x: px0, y: py0, r: px / 2 });
+      drawn.set(id, px / 2);
+      continue;
+    }
     const s = peekStructure(seed, id);
     if (s === undefined && tpp <= FOOT_LAYOUT_TPP) pending.push({ id, d: Math.hypot(px0 - cx, py0 - cy) });
     const R = s ? s.R : STRUCT_R[tier] ?? 15;
@@ -180,11 +191,64 @@ export function paintFootprints(rgb: Uint8ClampedArray, kind: Uint8Array, anim: 
   return { drawn, hidden, pending: pending.slice(0, 8).map(o => o.id) };
 }
 
+/** The Starforge: its burnt ground, moat, rivers and roads (forge-ground.ts) and its works from above, or stand-ins for them until they are laid out. */
+function paintForge(rgb: Uint8ClampedArray, anim: Uint8Array, cloud: Float32Array, v: FootView, seed: number, fr: ForgeFrame, p: V3, rad: number, mag: number) {
+  const { W, H, k } = v, cx = W / 2, cy = H / 2, sx = cx + dot(p, v.e) * k, sy = cy - dot(p, v.u) * k;
+  const half = rad * FORGE_OUT / FORGE_R + 1, F = frameOf({ id: `forge@${seed}`, ...fr });
+  const parts = forgeParts(seed).map(o => peekStructure(seed, o.id) ?? null);
+  for (let y = Math.max(0, Math.floor(sy - half)); y <= Math.min(H - 1, Math.ceil(sy + half)); y++) for (let x = Math.max(0, Math.floor(sx - half)); x <= Math.min(W - 1, Math.ceil(sx + half)); x++) {
+    const o = y * W + x;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (const fy of sub) for (const fx of sub) {
+      const qx = (x + fx - cx) / k, qy = (cy - (y + fy)) / k, r2 = qx * qx + qy * qy;
+      if (r2 >= 1) continue;
+      const zz = Math.sqrt(1 - r2), P: V3 = [v.e[0] * qx + v.u[0] * qy + v.c[0] * zz, v.e[1] * qx + v.u[1] * qy + v.c[1] * zz, v.e[2] * qx + v.u[2] * qy + v.c[2] * zz];
+      const kk = dot(P, p), d: V3 = [P[0] / kk - p[0], P[1] / kk - p[1], P[2] / kk - p[2]], da = dot(d, F.ex), db = dot(d, F.ey);
+      const u = (F.g11 * da - F.g01 * db) / F.det / mag, w = (F.g00 * db - F.g01 * da) / F.det / mag;
+      const a = u * fr.gx + w * fr.gy, c = w * fr.gx - u * fr.gy, gr = forgeGround(a, c);
+      if (gr.g === Ground.Natural) continue;
+      const share = gr.g === Ground.Lava ? 1 : gr.share, hot = Math.sin(a * 0.3) * Math.sin(c * 0.3);
+      let col: ArrayLike<number> = gr.g === Ground.Lava ? [246 + 9 * hot, 112 + 50 * hot, 30] : gr.g === Ground.Road ? [122, 88, 74] : [58 + 8 * hot, 44 + 6 * hot, 48 + 6 * hot];
+      let lift = 1;
+      for (let q = 0; q < parts.length; q++) {
+        const s = parts[q];
+        if (!s) continue;
+        const lu = u - (s.i - fr.i), lw = w - (s.j - fr.j);
+        if (Math.abs(lu) > s.ext || Math.abs(lw) > s.ext) continue;
+        const e = structTop(s, lu, lw);
+        if (e < 0) continue;
+        lift = 0.85 + 0.75 * Math.min(1, topOut.h / 60);
+        topRGB(s, s.elems[e], lu, lw, 0);
+        col = rgbOut;
+        break;
+      }
+      if (!parts[0]) col = forgeEmblem(a, c) ?? col;
+      r += col[0] * lift * share; g += col[1] * lift * share; b += col[2] * lift * share; n += share;
+    }
+    const t = n / 4 * (1 - cloud[o]);
+    if (t < 0.03) continue;
+    rgb[o * 3] = rgb[o * 3] * (1 - t) + r / n * t; rgb[o * 3 + 1] = rgb[o * 3 + 1] * (1 - t) + g / n * t; rgb[o * 3 + 2] = rgb[o * 3 + 2] * (1 - t) + b / n * t;
+    if (t > 0.5) anim[o] = 0;
+  }
+}
+const KEEP_DARK: RGB3 = [44, 34, 44], SPIRE: RGB3 = [140, 28, 28], STAR: RGB3 = [255, 226, 150], FIRE: RGB3 = [255, 140, 40];
+/** Stand-ins for its works, in tiles out from the middle toward the gate and to its side. */
+function forgeEmblem(a: number, b: number): RGB3 | null {
+  const r = Math.hypot(a + 20, b), ab = Math.abs(b), at = (x: number, y: number) => Math.hypot(a - x, ab - y);
+  if (r < 7) return STAR;
+  if (r < 16) return KEEP_DARK;
+  for (const [x, y] of [[-7, 18], [-31, 18], [32, 7], [76, 10]]) if (at(x, y) < 5) return SPIRE;
+  const R = Math.hypot(a, b);
+  if (R > 30.5 && R < 35 && Math.min(Math.abs(a), ab) > 6) return KEEP_DARK;
+  for (const [x, y, w] of [[31, 74, 9], [-75, 32, 17]]) { const d = at(x, y); if (d < 5) return FIRE; if (d < w) return KEEP_DARK; }
+  return null;
+}
+
 /** One layout step for the first pending place (a chunk of its ground, or the layout); true when one was laid out. */
 export function layoutStep(seed: number, pending: string[]): boolean {
   for (const id of pending) {
     if (peekStructure(seed, id) !== undefined) continue;
-    const q = placeById(seed, id);
+    const q = placeById(seed, id) ?? forgeParts(seed).find(o => o.id === id);
     if (!q) continue;
     return !!structureStep(seed, q, 1);
   }

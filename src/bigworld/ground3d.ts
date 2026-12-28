@@ -19,6 +19,8 @@ import { Prop } from './flora';
 import { calmAt, canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, farRise, FAR_RISE_FROM, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
+import type { Fire } from './forge-fire';
+import { FORGE_R } from './forge-id';
 import { hit, enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structClock, structTop, topOut, topRGB, type Structure } from './structures';
 
 // Ground colours per (palette, tile type).
@@ -30,7 +32,7 @@ BIOMES.forEach(b => {
   COLORS.push(
     b.turf,                                   // Ground
     b.path,                                   // Road
-    b.shallow ?? mix(b.water, [236, 226, 180], 0.32), // Shallows
+    b.shallow ?? (b === BIOMES[BIOME.Lava] ? mix(b.water, [64, 50, 52], 0.75) : mix(b.water, [236, 226, 180], 0.32)), // Shallows (over black ash on the lava coasts)
     b.deep ?? mix(b.water, [10, 20, 60], 0.28),       // Sea
     b.rock ?? mix(b.path, grey, 0.62).map(v => v - 18), // Mountain
     b.turf.map(v => Math.round(v * 0.72)),    // Forest
@@ -43,7 +45,7 @@ BIOMES.forEach(b => {
     mix(b.water, [236, 226, 180], 0.5),       // Ford
     [150, 104, 62],                           // Bridge
     [255, 112, 28],                           // Lava
-    mix(b.path, [150, 146, 140], 0.6).map(v => v + 6), // Wall: paving round a town's walls and buildings
+    mix(b.path, b === BIOMES[BIOME.Lava] ? [56, 44, 48] : [150, 146, 140], 0.6).map(v => v + 6), // Wall: paving round a town's walls and buildings (black on the ash)
     mix(b.sand ?? b.path, [150, 108, 56], 0.45),      // Quicksand
   );
 });
@@ -137,6 +139,17 @@ BIOMES.forEach((b, pal) => {
 });
 SPECIES_LIST.forEach((sp, i) => leafRamp(sp).forEach((c, k) => { for (let ch = 0; ch < 3; ch++) CANOPY[(NPAL + i) * 12 + k * 3 + ch] = c[ch]; }));
 /** Per palette: its greenest species' ramp, what its calmed woods lean toward (its average where nothing is green). */
+/**
+ * The Starforge burns (starforge3d.ts): how much of its own light a pixel of it gives off (0..1), from its colour in
+ * rgbOut, which takes on the red of the lava below it near the ground (`h` tiles up). Fire shows through haze and night.
+ */
+function forgeHeat(h: number) {
+  const r = rgbOut[0], g = rgbOut[1], b = rgbOut[2];
+  if (r > 185 && r - b > 70) return 1;
+  const q = 0.27 * Math.exp(-Math.max(0, h) / 8);
+  rgbOut[0] = r + (226 - r) * q; rgbOut[1] = g + (70 - g) * q; rgbOut[2] = b + (26 - b) * q;
+  return q;
+}
 const GREEN_MIN = 40;   // how much greener than red or blue: not the olive twisted trees of the ash plains and the glowing veil
 const GREEN = CANOPY.slice(0, NPAL * 12);
 BIOMES.forEach((b, pal) => {
@@ -394,10 +407,14 @@ export class Ground3D {
   readonly farBoxes: FarBox[] = [];
   /** Camera depth where the near march ends (towns and castles past it are grown by structBoost). */
   nearMax = 90;
+  /** Samples the near pass took this frame (perf: the same on every machine). */
+  hiSteps = 0;
   /** Milliseconds the far pass took this frame (perf). */
   farMs = 0;
   /** Towns and castles: 2 as blocks near and the far pass beyond, 1 far pass only, 0 none (A/B checks and perf). */
   structMode = 2;
+  /** The Starforge's chimneys, craters and star where they landed on screen this frame, near or far (forge-fire.ts). */
+  readonly fires: Fire[] = [];
   private act: { s: Structure; ox: number; oy: number }[] = [];
   // Per column: candidate elements (CSR over columns, packed struct << 16 | element).
   private colStart = new Int32Array(VW + 1);
@@ -1649,7 +1666,7 @@ export class Ground3D {
     // ---- towns and castles past the blocks: the far pass ----
     const t0 = performance.now();
     const far: FarStruct[] = [];
-    this.farBoxes.length = 0;
+    this.farBoxes.length = 0; this.fires.length = 0;
     this.spOn = false;
     if (structMode === 0) { this.farMs = this.hiMs = 0; this.clearHi(); return; }
     for (const cs of chart.structs ?? []) {
@@ -1674,8 +1691,12 @@ export class Ground3D {
    */
   private farStruct(fs: FarStruct, c: Cam, h0: number, fogS: number, lit: number, nearMax: number, hr: number, hg: number, hb: number) {
     const s = fs.s, f = c.f, vz = c.vz;
-    const dist = Math.hypot(fs.cd - c.dp, fs.lat) + c.dp;
+    // The Starforge's works grow about the middle of the whole, so far off they keep their places round it.
+    const hub = s.hub, hd = hub ? hub.u * fs.fwx + hub.v * fs.fwy : 0, hl = hub ? hub.u * fs.rtx + hub.v * fs.rty : 0;
+    // (Measured from its rim, so they are all back at true size before the first of them comes into the near field.)
+    const dist = hub ? Math.max(0, Math.hypot(fs.cd + hd - c.dp, fs.lat + hl) - FORGE_R) + c.dp : Math.hypot(fs.cd - c.dp, fs.lat) + c.dp;
     const B = structBoost(dist, nearMax), iB = 1 / B;
+    if (hub && B > 1) fs = { ...fs, ox: fs.ox - hub.u * (1 - B), oy: fs.oy - hub.v * (1 - B), cd: fs.cd + hd * (1 - B), lat: fs.lat + hl * (1 - B) };
     const ext = s.ext + 0.5, Rr = ext * 1.42 * B;
     if (fs.cd + Rr < 1) return;
     let x0 = 0, x1 = VW - 1;
@@ -1689,6 +1710,14 @@ export class Ground3D {
     const px = this.px, occ = this.occ, emit = this.emit, top = this.top, colMask = this.colMask;
     const ox = fs.ox * iB, oy = fs.oy * iB, alt0 = s.alt0;
     const base0 = (alt0 - h0) * vz, ch = c.h, hy = c.hy;
+    const burn = s.kind === 'forge';
+    if (s.vents) {
+      const det = fs.fwx * fs.rty - fs.rtx * fs.fwy;
+      for (const q of s.vents) {
+        const U = q.u * B - fs.ox, V = q.v * B - fs.oy, t = (U * fs.rty - fs.rtx * V) / det;
+        if (t > 4) this.fires.push({ kind: q.kind, x: CX + f * (fs.fwx * V - fs.fwy * U) / det / t, y: hy + f * (ch + drop(c, t) - base0 - B * q.h) / t, k: f * B / t, d: t, r: q.r, n: this.fires.length });
+      }
+    }
     const evT = this.evD, evE = this.evK, evN = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
     let bx0 = VW, bx1 = -1, by0 = VH, by1 = 0, low = 0;
     const elems = s.elems, nE = elems.length;
@@ -1751,10 +1780,10 @@ export class Ground3D {
         const ppt = f * B / t, det = ppt <= 1.6 ? 0 : ppt >= 5.1 ? 1 : (ppt - 1.6) / 3.5;
         const fk0 = t > 16 ? 1 - Math.exp(-(t - 16) / fogS) : 0;
         // Held back past the near field (as the old landmark silhouettes were), so a far castle still reads through the haze.
-        const fk = fk0 * (t <= nearMax ? 1 : 0.5 + 0.5 * Math.exp(-(t - nearMax) / 150));
+        const fk = fk0 * (t <= nearMax ? 1 : 0.5 + 0.5 * Math.exp(-(t - nearMax) / 150)) * (burn ? 0.72 : 1);   // (the forge is blacker than the air before it)
         const face = ev >= 0 && evN[ev] === 0 && evE[ev] === e;
-        let tr = 0, tg = 0, tb = 0;
-        if (!face) { topRGB(s, el, u, v, det); tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2]; }
+        let tr = 0, tg = 0, tb = 0, hot = 0;
+        if (!face) { topRGB(s, el, u, v, det); if (burn) hot = forgeHeat(hT); tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2]; }
         const span = Math.max(1, yf - yi);
         if (yf > low) low = yf;
         for (let row = yi, o = yi * VW + sx; row < yf; row++, o += VW) {
@@ -1763,6 +1792,7 @@ export class Ground3D {
           if (face) {
             const h = hT - (row - yi + 0.5) / ppt;
             w = faceRGB(s, el, evNx[ev], evNy[ev], evFu[ev], evFh[ev], h < 0 ? 0 : h, det);
+            if (burn) { hot = forgeHeat(h); w = 0; }
             r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
             if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
             if (w === 1 && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
@@ -1771,9 +1801,11 @@ export class Ground3D {
             const k = span > 3 ? 1 - 0.16 * (row - yi) / span : 1;
             r = tr * k; g = tg * k; b = tb * k;
           }
-          if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
+          const fh = fk * (1 - 0.75 * hot);
+          if (fh > 0) { r += (hr - r) * fh; g += (hg - g) * fh; b += (hb - b) * fh; }
           px[o] = pack(r, g, b);
-          if (w && lit > 0.05) { emit[o] = (150 * lit * (1 - fk)) | 0; this.emitN++; } else emit[o] = 0;
+          if (hot > 0.05) { emit[o] = 235 * hot * (1 - fh); this.emitN++; }
+          else if (w && lit > 0.05) { emit[o] = (150 * lit * (1 - fk)) | 0; this.emitN++; } else emit[o] = 0;
         }
         if (up) { cap = liftAbs(el); continue; }
         if (yi < ytop) ytop = yi;
@@ -1824,7 +1856,12 @@ export class Ground3D {
    */
   private nearStructs(c: Cam, h0: number, fogS: number, lit: number, hr: number, hg: number, hb: number, ghost: GroundInput['ghost']) {
     this.clearHi();
+    this.hiSteps = 0;
     const act = this.act, nAct = act.length;
+    for (const st of act) if (st.s.vents) for (const q of st.s.vents) {
+      const p = this.toCam(st.ox + q.u, st.oy + q.v);
+      if (p.d > 4) this.fires.push({ kind: q.kind, x: CX + c.f * p.lat / p.d, y: c.hy + c.f * (c.h + drop(c, p.d) - (st.s.alt0 - h0) * c.vz - q.h) / p.d, k: c.f / p.d, d: p.d, r: q.r, n: this.fires.length });
+    }
     if (!nAct) return;
     this.spOn = true;
     this.bucketColumns(c, 1);
@@ -1930,11 +1967,13 @@ export class Ground3D {
       const ppt = f / t, det = ppt <= 1.6 ? 0 : ppt >= 5.1 ? 1 : (ppt - 1.6) / 3.5, pph = ppt * HI_Q, ys = pYs * HI_Q;
       const fk = t > 16 ? 1 - Math.exp(-(t - 16) / fogS) : 0;
       const face = ev >= 0 && evT[ev] === 0 && evK[ev] === (sS << 16 | sE);
-      let tr = 0, tg = 0, tb = 0;
+      const burn = st.kind === 'forge';
+      let tr = 0, tg = 0, tb = 0, hot = 0;
       if (face) faceBegin(st, el, evNx[ev], evNy[ev], evFu[ev], evFh[ev], det, pph);
       else {
         hit.part = sPart; hit.nx = sNx; hit.ny = sNy; hit.slope = sSl;   // of this very layer, not another structure's or the one hanging above
         topRGB(st, el, sU, sV, det, pph);
+        if (burn) hot = forgeHeat(sTopT);
         tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2];
       }
       const gh = faint || (ghostCol && t < gD), span = yf - yi;
@@ -1962,6 +2001,11 @@ export class Ground3D {
           if (face) {
             const h = sTopT - (sampleRow + 0.5 - ys) / pph;
             w = faceAt(h < 0 ? 0 : h);
+            if (burn) {
+              // (The lens inside one of its walls: plain dark stone, not a window as big as the screen.)
+              if (ev === 255) { rgbOut[0] = 34; rgbOut[1] = 25; rgbOut[2] = 30; }
+              hot = forgeHeat(h); w = 0;
+            }
             r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
             if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
             if (w === 1 && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
@@ -1970,7 +2014,8 @@ export class Ground3D {
             const k = span > 6 ? 1 - 0.12 * (sampleRow - yi) / span : 1;
             r = tr * k; g = tg * k; b = tb * k;
           }
-          if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
+          const fh = fk * (1 - 0.75 * hot);
+          if (fh > 0) { r += (hr - r) * fh; g += (hg - g) * fh; b += (hb - b) * fh; }
           cc = pack(r, g, b);
         }
         // (A part hanging over open ground is drawn first: what is under it, or behind it, keeps off it.)
@@ -1983,9 +2028,9 @@ export class Ground3D {
           if (X < fbx.x0) fbx.x0 = X; if (X + hs > fbx.x1) fbx.x1 = X + hs; if (row < fbx.y0) fbx.y0 = row; if (row >= fbx.y1) fbx.y1 = row + 1;
         } else { hiPx[o] = cc; for (let kk = 1; kk < hs; kk++) hiPx[o + kk] = cc; }
         if (chk) (front ? frontRows : hiRows)[row >>> 5] |= 1 << (row & 31);
-        if (w && lit > 0.05) {
+        if (hot > 0.05 || (w && lit > 0.05)) {
           // The night glow pass (world.ts drawLavaGlow) reads the ground buffer: the lit pane goes there too.
-          const lo = (row / HI_Q | 0) * VW + col, m = (150 * lit * (1 - fk)) | 0;
+          const lo = (row / HI_Q | 0) * VW + col, m = (hot > 0.05 ? 235 * hot * (1 - fk * 0.4) : 150 * lit * (1 - fk)) | 0;
           if (emit[lo] < m) { emit[lo] = m; px[lo] = cc; this.emitN++; }
         }
       }
@@ -2055,6 +2100,7 @@ export class Ground3D {
       }
       let t = inside ? t00 : evD[0], tPrev = t, ei = 0, hid = 0, ks = 1.2;
       for (let guard = 0; guard < 3000; guard++) {
+        this.hiSteps++;
         // Events up to here: an entry is drawn just inside its face, a ridge on it.
         while (ei < nEv && evD[ei] <= t) {
           const te = evT[ei] === 0 ? evD[ei] + 0.02 : evD[ei], yi = probe(te);
@@ -2078,15 +2124,18 @@ export class Ground3D {
         // A rise of more than a couple of rows between samples: halve the step (merlons, a cone's flank).
         // (A part hanging over open ground hides nothing below it: its samples go by its own last row.)
         const upHere = act[sS].s.elems[sE].z0 > 0;
-        const cur = t < tF ? fTop : upHere ? lastUp : ytop;
+        const cur = upHere ? lastUp : t < tF ? fTop : ytop;   // (lastUp in the faint strip by the lens too: fTop is never set by them, and every step looked like a cliff)
         if (yi < cur - 3 && t - tPrev > 0.004) { ks *= 0.5; t = tPrev + (t - tPrev) * 0.5; continue; }
-        const was = cur;
+        const was = cur, ysUp = pYs, footUp = pFoot;
         paint(t, yi, -1);
         tPrev = t;
         // Nothing farther along can rise above what is drawn: done with this column.
         if (ytop <= 0 || ytop / HI_Q <= hy + f * (ch + drop(c, t) - topRel) / t || t > nearMax) break;
         // About a hi-res row of ground per step; hidden stretches stride on.
-        const base = t / (Math.max(2, Math.abs(pYs - hy)) * HI_Q);
+        let base = t / (Math.max(2, Math.abs(pYs - hy)) * HI_Q);
+        // Under a part overhead whose top is off the screen: only its underside shows, so step by that, or stride
+        // on where that is off the screen too (its top's row, thousands above, made steps of a hair: a stall under the Starforge's gate).
+        if (upHere && ysUp < 0 && (pYs === ysUp || pYs < 0)) base = footUp <= 0 ? 0.25 : t / (Math.max(2, Math.abs(footUp - hy)) * HI_Q);
         if (yi >= was && !upHere) {
           // Hidden: no point of this element (its tallest, merlons included) can show above the drawn
           // top before depth tUp (the curve's drop only grows with depth), nor any other before the next entry.

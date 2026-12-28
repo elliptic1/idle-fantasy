@@ -23,15 +23,23 @@ import { buildLandmark, type LmKit } from './landmark3d';
 import type { LandmarkSpec } from './landmarks';
 import { townLayout } from './town3d';
 import { castleAt, castleBegin, castleLayout, castleTierOf, castleTints, CASTLE_TIERS } from './castle3d';
+import { FORGE_PARTS, forgeColours, forgeLayout } from './starforge3d';
+import type { ForgeFrame } from './forge-ground';
+import type { Vent } from './forge-fire';
+import { STARFORGE_ID } from './forge-id';
 export { CASTLE_TIER_AT, castleTierOf, CASTLE_TIERS } from './castle3d';
 
-export type StructKind = 'town' | 'port' | 'castle' | 'ruins' | 'landmark';
-export const STRUCT_KINDS: ReadonlySet<string> = new Set(['town', 'port', 'castle', 'ruins', 'landmark']);
+export type StructKind = 'town' | 'port' | 'castle' | 'ruins' | 'landmark' | 'forge';
+export const STRUCT_KINDS: ReadonlySet<string> = new Set(['town', 'port', 'castle', 'ruins', 'landmark', 'forge']);
+/** Does this place stand on the land as a structure? The kinds above, and the Starforge (a dungeon to all else: starforge3d.ts). */
+export const hasStructure = (q: { id: string; kind: string }) => STRUCT_KINDS.has(q.kind) || q.id === STARFORGE_ID;
 
 /** Element shapes. */
 export const BOX = 0, CYL = 1;
 /** Element tops. */
 export const FLAT = 0, GABLE = 1, HIP = 2, PYRAMID = 3, CONE = 4, CRENEL = 5, WALLTOP = 6, DOME = 7, RUIN = 8, SPIKES = 9;
+/** A cone cut off at a third of its width (a round element only): a volcano. */
+export const TRUNC = 10;
 /** Wall face patterns. */
 export const W_STONE = 0, W_HOUSE = 1, W_WOOD = 2, W_LIGHT = 3;
 /**
@@ -52,6 +60,8 @@ export const W_CARVED = 23;
 export const W_RELIEF = 24;
 /** Natural formations (formations.ts): layered crag with a turf or snow top (its roof colour), falling water, glacier ice. */
 export const W_CRAG = 25, W_FALL = 26, W_ICE = 27;
+/** The Starforge (starforge3d.ts): lava pouring down, and a volcano's slope with lava running down it. */
+export const W_LAVAFALL = 28, W_VOLCANO = 29;
 /** The view's clock (seconds), set by the renderer each frame: falling water moves. */
 export const structClock = { t: 0 };
 
@@ -118,6 +128,10 @@ export interface Structure {
   lifted: boolean;
   /** Moss over its stone (0..1, landmarks). */
   moss: number;
+  /** The Starforge's works: the middle of the whole, from this part's own (tiles). Far off they grow about it together. */
+  hub?: { u: number; v: number };
+  /** Where it smokes and burns (forge-fire.ts). */
+  vents?: Vent[];
 }
 
 /** Raster codes: nothing, a solid (impassable), a street (road / bridge), clear ground (no trees). */
@@ -142,6 +156,8 @@ export interface RawTerrain {
   /** Where a new game starts (the home town is laid out clear of it, the walls well off). */
   spawn?: V3;
   palette(p: V3): number;
+  /** Where the Starforge stands and faces (gen.ts forgeFrame). */
+  forge?(): ForgeFrame | null;
   /** A castle's region level (hero level scale) and style (castle-gen.ts castleStyle): its tier and look. */
   castle?(q: StructPlace): { level: number; style: string };
   /**
@@ -258,6 +274,7 @@ export function elemTop(e: Elem, u: number, v: number): number {
     const rr = Math.sqrt(r2), q = rr / e.r;
     hit.nx = rr > 1e-6 ? du / rr : 0; hit.ny = rr > 1e-6 ? dv / rr : 0;
     switch (e.roof) {
+      case TRUNC: hit.part = q < 0.34 ? 0 : 1; hit.slope = q; return e.h + e.rh * Math.min(1, (1 - q) / 0.66);
       case CONE: hit.part = 1; hit.slope = q; return e.h + e.rh * (1 - q);
       case DOME: hit.part = 1; hit.slope = q; return e.h + e.rh * Math.sqrt(Math.max(0, 1 - q * q));
       case CRENEL: hit.part = 0; return e.h + (rr > e.r - 0.55 && merlon(Math.atan2(dv, du) * e.r + 40) ? 0.85 : 0);
@@ -832,6 +849,17 @@ function lmFace(hT: number): number {
       for (let k = 0; k < 3; k++) rgbOut[k] = t[C_WATER * 3 + k] * (0.78 + 0.3 * fK0) * (1 - w) + (k === 2 ? 252 : 240) * w;
       return 0;
     }
+    case W_LAVAFALL: {
+      // Lava pouring down: bright ropes sliding over darker, slower ones, white hot at the lip and splashing at the foot.
+      const gx = Math.floor(fu * 2.4), sp = 1.1 + 0.9 * cellMemo(1, 7, gx, 1), rv = cellMemo(0, 9, gx, Math.floor((hT + structClock.t * sp) * 0.8));
+      const lip = Math.max(0, 1 - (fH - hT) / 2), foot = Math.max(0, 1 - hT / 1.6), w = Math.min(1, rv * 0.95 + (lip + foot) * 0.5);
+      rgbOut[0] = 196 + 59 * w; rgbOut[1] = 44 + 170 * w * w; rgbOut[2] = 14 + 92 * w * w * w;
+      return 2;
+    }
+    case W_VOLCANO: {
+      lmK = 0.8 + 0.3 * cellMemo(0, fHs, Math.floor(fu), Math.floor(hT * 2));
+      break;
+    }
     case W_WATER: {
       lmK = 0.86 + 0.14 * Math.sin(fu * 3.1 + hT * 2);
       break;
@@ -911,6 +939,19 @@ export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: numb
       case W_PLANK: { const x = (-(u - e.cx) * e.ay + (v - e.cy) * e.ax + 40) / 0.3; k = (0.94 + 0.2 * lit) * (0.93 + 0.12 * cellRnd(7, Math.floor(x), 1)) * (x - Math.floor(x) < 0.16 ? 0.76 : 1); break; }
       case W_CANVAS: { const x = ((u - e.cx) * e.ax + (v - e.cy) * e.ay + 40.8) / 0.34; c = e.side !== 2 && Math.floor(x) & 1 ? C_LIGHT : e.wall; k = 0.94 + 0.22 * lit; break; }
       case W_LAMP: c = C_SLIT; k = 1.2; break;
+      case W_LAVAFALL: c = C_GLOW; k = 1.15; break;
+      case W_VOLCANO: {
+        // Gullied ash, and five streams of lava winding down from the crater, creeping.
+        const du = u - e.cx, dv = v - e.cy, r = Math.sqrt(du * du + dv * dv), th = Math.atan2(dv, du) + 0.13 * Math.sin(r * 0.55 + e.hs % 7);
+        const x = (th / (Math.PI * 2) + 1) * 5, d = Math.abs(x - Math.floor(x) - 0.5) * r * 1.2566, wide = 0.75 + 0.5 * Math.sin(r * 0.8 + Math.floor(x) * 2);
+        if (d < wide) {
+          const f = 0.5 + 0.5 * Math.sin(r * 1.7 - structClock.t * 1.5 + Math.floor(x)), w = (1 - d / wide) * 0.6 + f * 0.4;
+          rgbOut[0] = 190 + 65 * w; rgbOut[1] = 40 + 150 * w * w; rgbOut[2] = 14 + 60 * w * w;
+          return;
+        }
+        k = (0.8 + 0.34 * lit) * (0.8 + 0.2 * n) * (0.9 + 0.16 * Math.sin(th * 23)) + (d < wide + 0.7 ? 0.35 : 0);
+        break;
+      }
       default: k = (0.82 + 0.3 * lit) * (0.82 + 0.3 * n);
         if (e.pat === W_BASALT && n > 0.9 && detail > 0.2) { c = C_GLOW; k = 0.9; }
     }
@@ -979,7 +1020,9 @@ export function peekStructure(seed: number, id: string): Structure | null | unde
   return seed === cacheSeed ? cache.get(id) : undefined;
 }
 /** Half-size (tiles) of a place's raster, known before it is laid out. */
-export function structExt(q: { kind: string; tier?: string }) {
+export function structExt(q: { id?: string; kind: string; tier?: string }) {
+  if (q.id === STARFORGE_ID) return FORGE_PARTS.citadel.ext;
+  if (q.kind === 'forge') return FORGE_PARTS[q.tier!].ext;
   if (q.kind === 'landmark') return LM_EXT;
   const tier = q.kind === 'castle' ? 'castle' : q.kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
   return Math.min(MAX_EXT, Math.ceil((STRUCT_R[tier] ?? 15) + 7));
@@ -998,30 +1041,32 @@ export interface Ctx {
   elems: Elem[]; code: Uint8Array; h: number;
   /** A landmark's solid reach from its spot (tiles). */
   lmR: number;
+  /** The Starforge's chimneys, craters and star. */
+  vents: Vent[];
 }
 
 function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   const p = q.p;
   // The place's tile (face, i, j) from its point.
   const t = tileOfPoint(p);
-  const kind = q.kind as StructKind;
+  const kind = q.kind as StructKind, forge = kind === 'forge' ? raw.forge?.() ?? null : null;
   const lm = kind === 'landmark' && !!q.look;
   const tier = kind === 'castle' ? 'castle' : kind === 'ruins' ? 'ruins' : lm ? 'landmark' : q.tier ?? 'town';
   // A castle grows with its region's level (CASTLE_TIERS): a bigger wall, more rings and towers, a higher keep.
   const info = kind === 'castle' ? raw.castle?.(q) : undefined;
   const ctier = info ? castleTierOf(info.level) : 0;
-  const R = kind === 'castle' ? CASTLE_TIERS[ctier].R : STRUCT_R[tier] ?? 15;
+  const R = forge ? FORGE_PARTS[tier].R : kind === 'castle' ? CASTLE_TIERS[ctier].R : STRUCT_R[tier] ?? 15;
   const ext = structExt(q);
   const S = 2 * ext + 1;
   const h = placeHash(seed, q);
   // Against a mountain or a shore the walls would ring half rock: the layout's middle moves (up to
   // SHIFT_K R) toward the open ground, the place's own spot staying open inside the walls.
   // (A landmark stands on its own spot: it is what the party walks up to.)
-  let sh = lm ? { du: 0, dv: 0 } : openShift(raw, t.face, t.i, t.j, R);
+  let sh = lm || forge ? { du: 0, dv: 0 } : openShift(raw, t.face, t.i, t.j, R);
   // A new game starts just outside the home town: its walls keep SPAWN_CLEAR tiles off that spot, the
   // middle moving away from it if need be (still within SHIFT_K R, so the place stays inside the walls).
   const st = raw.spawn ? tileOf(raw.spawn) : null;
-  if (!lm && st && st.face === t.face && Math.hypot(st.i - t.i, st.j - t.j) < R + ext) {
+  if (!lm && !forge && st && st.face === t.face && Math.hypot(st.i - t.i, st.j - t.j) < R + ext) {
     const lim = Math.floor(R * SHIFT_K);
     const away = (du: number, dv: number) => {
       const su = st.i - (t.i + du), sv = st.j - (t.j + dv), d = Math.hypot(su, sv), need = R + SPAWN_CLEAR + 1.5 - d;
@@ -1037,28 +1082,29 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   }
   const c: Ctx = {
     seed, q, raw, face: t.face, i0: t.i + sh.du, j0: t.j + sh.dv, ext, S,
-    tiles: new Int16Array(S * S).fill(-1), alts: new Float32Array(S * S).fill(NaN), keep: [], elems: [], code: new Uint8Array(S * S), h, lmR: 0,
+    tiles: new Int16Array(S * S).fill(-1), alts: new Float32Array(S * S).fill(NaN), keep: [], elems: [], code: new Uint8Array(S * S), h, lmR: 0, vents: [],
   };
   // The place's own spot: an open square where the party arrives (and where it stands on the map).
   // (A castle's spot is its courtyard, the keep behind it: only a small patch, as for a shifted one.)
   if (kind === 'castle' || kind === 'ruins') { if (sh.du || sh.dv) c.keep.push({ u: -sh.du, v: -sh.dv }); }
-  else if (!lm) c.keep.push({ u: -sh.du, v: -sh.dv, r: PLACE_CLEAR });
+  else if (!lm && !forge) c.keep.push({ u: -sh.du, v: -sh.dv, r: PLACE_CLEAR });
   if (st && st.face === t.face) {
     const su = st.i - c.i0, sv = st.j - c.j0;
     if (Math.abs(su) <= ext + SPAWN_CLEAR && Math.abs(sv) <= ext + SPAWN_CLEAR) c.keep.push({ u: su, v: sv, r: SPAWN_CLEAR });
   }
   // Other places' spots, camps, springs and lairs nearby stay open (2.5 tiles round each).
-  for (const k of raw.keep(p, ext * 1.5)) {
+  if (!forge) for (const k of raw.keep(p, ext * 1.5)) {
     const o = localOf(c, k);
     if (o && (Math.abs(o.u) > 0.6 || Math.abs(o.v) > 0.6)) c.keep.push(o);
   }
   const pal = raw.palette(p);
   const ruined = kind === 'ruins';
   if (lm) landmarkLayout(c, q.look!);
+  else if (forge) forgeLayout(c, tier);
   else if (kind === 'castle' || kind === 'ruins') castleLayout(c, R, ruined, ctier, info?.style ?? 'stone');
   else townLayout(c, R, tier, kind === 'port');
   // Raster: per cell the elements that may cover it, and the stamp codes.
-  const codeBase = c.code.slice(), spot = lm ? -1 : (-sh.dv + ext) * S + (-sh.du + ext);
+  const codeBase = c.code.slice(), spot = lm || (forge && tier !== 'citadel') ? -1 : (-sh.dv + ext) * S + (-sh.du + ext);
   let start = new Int32Array(0), list = new Int32Array(0);
   for (let round = 0; ; round++) {
     const lists: number[][] = Array.from({ length: S * S }, () => []);
@@ -1110,7 +1156,8 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   return {
     id: q.id, kind, tier, name: q.name, face: t.face, i: c.i0, j: c.j0, p: tileCenter(t.face, c.i0, c.j0),
     alt0: altAt(c, 0, 0), pal, R: q.look ? c.lmR : R, ext, elems: c.elems, start, list, code: c.code, gates, top,
-    rgb: q.look ? landmarkColours(q.look) : kind === 'castle' || ruined ? castleTints(colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined), info?.style ?? 'stone', ctier, h, ruined)
+    ...(forge ? { hub: { u: forge.i - c.i0, v: forge.j - c.j0 }, vents: c.vents } : {}),
+    rgb: forge ? forgeColours() : q.look ? landmarkColours(q.look) : kind === 'castle' || ruined ? castleTints(colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined), info?.style ?? 'stone', ctier, h, ruined)
       : colourTable(pal, ruined, 0, '', h), ruined,
     lifted: c.elems.some(e => e.z0 > 0), moss: q.look?.moss ?? (ruined ? 0.6 : 0),
     ...(kind === 'castle' ? { castleTier: ctier, rings: ctier ? 2 : 1, style: info?.style ?? 'stone' } : {}),

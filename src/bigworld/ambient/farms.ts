@@ -11,7 +11,7 @@
 import { ihash } from '../noise';
 import { BIOME, CHUNK, structureAt, Tile, type Chunk, type PoiKind } from '../gen';
 import { placeById } from '../places';
-import { STRUCT_KINDS } from '../structures';
+import { hasStructure } from '../structures';
 import { angle, cross, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../sphere';
 import { hashId } from '../roadfolk';
 
@@ -59,7 +59,7 @@ export interface FarmPlace { id: string; kind: PoiKind; p: V3 }
  * fields outside them.
  */
 export function farmRing(seed: number, place: FarmPlace): { c: V3; r0: number } {
-  const q = STRUCT_KINDS.has(place.kind) ? placeById(seed, place.id) : undefined;
+  const q = hasStructure(place) ? placeById(seed, place.id) : undefined;
   const s = q ? structureAt(seed, q) : null;
   return s ? { c: s.p, r0: s.R + 2 } : { c: place.p, r0: 0 };
 }

@@ -4,10 +4,10 @@
 // Frames go to window.shots (data URLs) with per-frame info in window.info.
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
-import { CHUNK, CHUNKS_PER_FACE, landmarkOfChunk, planet, structureStep } from '../../src/bigworld/gen';
+import { CHUNK, CHUNKS_PER_FACE, forgeParts, landmarkOfChunk, planet, structureStep } from '../../src/bigworld/gen';
 import { specOfPoi } from '../../src/bigworld/landmarks';
 import { tileOf } from '../../src/bigworld/sphere';
-import { STRUCT_KINDS } from '../../src/bigworld/structures';
+import { hasStructure } from '../../src/bigworld/structures';
 import { placesOf, homeOf } from '../../src/bigworld/places';
 import { angle, RADIUS, tangent, sub, type V3 } from '../../src/bigworld/sphere';
 
@@ -89,7 +89,7 @@ for (const d of ds) {
   // &away=1: face away from the place (it stands between the camera and the party).
   const p = toward(d), f = tangent(p, qs.get('away') ? sub(p, place.p) : sub(place.p, p));
   // The game lays far towns out a chunk per drawn frame; this tool draws once per shot, so lay out those in sight now.
-  if (!qs.get('lazy')) for (const q of all) if (STRUCT_KINDS.has(q.kind) && angle(q.p, p) * RADIUS < 950) structureStep(seed, q, 1e9);
+  if (!qs.get('lazy')) for (const q of [...all, ...forgeParts(seed).slice(1)]) if (hasStructure(q) && angle(q.p, p) * RADIUS < 950) structureStep(seed, q, 1e9);
   w.jump(p, f);
   W.zoom = W.zoomGoal = zoom;
   if (scout) { W.scout.goal = scout; W.scout.level = scout; }

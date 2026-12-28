@@ -8,6 +8,7 @@ import {
   asLayout, layoutTerrain, biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
   offset, planet, PORT_B, QUEENS, randomUnit, regionAt, TOWN_A, TOWN_B, WATER, WONDER_NAMES, type Castle,
 } from './gen';
+import { STARFORGE_ID, STARFORGE_NAME } from './forge-id';
 import { ihash, u01 } from './noise';
 import { angle, RADIUS, tileCenter, tileOf, type V3 } from './sphere';
 
@@ -211,8 +212,7 @@ function build(seed: number): Catalog {
 }
 
 /** Id of the Starforge, the final dungeon at the antipode (design §12). */
-export const STARFORGE_ID = 'pl:900';
-export const STARFORGE_NAME = 'The Starforge';
+export { STARFORGE_ID, STARFORGE_NAME };
 /** The final boss: what has grown in the cold forge (design §12). */
 export const STARFORGE_BOSS = 'The Hollow Heart';
 

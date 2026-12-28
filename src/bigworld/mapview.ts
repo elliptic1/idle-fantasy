@@ -8,6 +8,7 @@ import { angle, cross, dot, faceCoords, faceOf, N, norm, RADIUS, type V3 } from 
 import type { PoiKind } from './gen';
 import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
 import { drawGlyph, drawSilhouette, pixelRing } from './glyphs';
+import { STARFORGE_ID } from './places';
 import { layoutStep, paintFootprints } from './map-structs';
 import { structVersion } from './structures';
 import { northAt } from './north';
@@ -596,7 +597,7 @@ function* pixelSteps(v: GlobeView, s: GlobeScene, key: string, into: PixCache | 
   // Towns and castles as plans (huge landmarks) at every zoom: grown to a readable size wherever there is
   // room round them, their real layouts once laid out.
   const fp = paintFootprints(c.rgb, c.kind, c.anim, c.cloud, { W, H, k, c: v.c, u: v.u, e }, seed,
-    s.markers.filter(m => !m.shroud && FOOT_GLYPH.has(m.glyph) || m.glyph === 'goal' || m.glyph === 'rumour').map(m => m.id), tpp);
+    s.markers.filter(m => !m.shroud && (FOOT_GLYPH.has(m.glyph) || m.id === STARFORGE_ID) || m.glyph === 'goal' || m.glyph === 'rumour').map(m => m.id), tpp);
   c.foot = fp.drawn; c.footPending = fp.pending; c.footHidden = fp.hidden;
   return c;
 }
@@ -739,7 +740,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     const fh = foot.get(m.id);
     if (m.ring) pixelRing(ctx, sp.x, sp.y, fh ? Math.round(fh) + 1 : 6 * sc, m.ring);
     // A town or castle drawn as its plan needs no icon on top (quest marks still show).
-    if (!(fh && FOOT_GLYPH.has(m.glyph))) drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
+    if (!(fh && (FOOT_GLYPH.has(m.glyph) || (m.id === STARFORGE_ID && m.glyph === 'dungeon')))) drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
     ctx.globalAlpha = 1;
     if (m.beasts && n === 1) beastDot(ctx, Math.round(sp.x) - 5 * sc - 1, Math.round(sp.y) - 5 * sc - 1, Math.max(1, Math.round(sc))); // [t416u]
     const bx = Math.round(sp.x) + 3 * sc, by = Math.round(sp.y) - 5 * sc - 2;

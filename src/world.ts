@@ -22,7 +22,7 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, paletteBlend, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, forgeParts, paletteBlend, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { FORGE_REV, VAULT } from './bigworld/starforge-interior';
 import { generateFloor, hashId, LAYOUT_REV, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { InteriorTrail } from './bigworld/interior-trail';
@@ -42,13 +42,15 @@ import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandma
 import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
 import { FRAME_LO, newQuality, tuneQuality } from './bigworld/quality';
 import { seaKey, SEA_KINDS } from './bigworld/sea3d';
-import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
+import { CODE_SOLID, hasStructure, peekStructure, type Structure, type StructPlace } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, moonlight, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
 import { moonPhase } from './bigworld/moon';
 import { SunDisc } from './bigworld/sun';
 import { NightSky } from './bigworld/nightsky';
 import { globeView } from './bigworld/starglobe';
+import { drawForgeAsh, drawForgeLight, drawForgeSmoke } from './bigworld/forge-fire';
+import { ashShare } from './bigworld/forge-ground';
 import { drawFlash, drawNightLamps, drawRainbow, drawSun, Precip } from './bigworld/precip';
 import { bowSunFactor, bowView, compassBearing, sunPosition, type SunPos } from './bigworld/rainbow';
 import { bearingStep } from './bigworld/celestial';
@@ -76,6 +78,7 @@ import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_S
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, clearField, flightPath, landingBy, landingVeto, parkNear, pathTiles, planTrip, stopLanding, stormAt, type Trip } from './bigworld/airship';
 import { heardOfPorts, anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
+import { isForgePart } from './bigworld/starforge3d';
 import { crossesMoat, inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, berthAt, onShip, type DeckScene } from './bigworld/deck';
 import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
@@ -639,6 +642,9 @@ interface Battle {
 
 const validVector = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
 
+/** The Starforge shows from this far (tiles): twice as far as any castle. */
+const FORGE_VIEW = 1500;
+
 export class World {
   readonly ctx: Context;
   readonly planet: Planet;
@@ -951,7 +957,7 @@ export class World {
    * Towns and castles of the catalog in sight range (huge landmarks): laid out a chunk of ground per
    * frame ahead of time (gen.ts structureStep), drawn past the chart by Ground3D's far pass.
    */
-  private structPlaces: Place[] = [];
+  private structPlaces: (Place | StructPlace)[] = [];
   /** Sea landmarks past the chart (the chunks already made), for the same far pass. */
   private seaPlaces: Poi[] = [];
   /** Clock time of the next far layout step (farStructs): layouts take a share of frame time, not every frame. */
@@ -5051,7 +5057,7 @@ export class World {
    */
   private withinWalls(p: V3, id?: string) {
     for (const { s } of this.chart.structs ?? []) {
-      if (id ? s.id !== id : s.kind === 'ruins' || s.kind === 'landmark') continue;
+      if (id ? s.id !== id : s.kind === 'ruins' || s.kind === 'landmark' || s.kind === 'forge') continue;
       if (angle(s.p, p) * RADIUS < s.R + 1) return true;
     }
     return false;
@@ -6749,7 +6755,7 @@ export class World {
       const la = here ? 1 : this.laneFade(s.x - 14 * pk, s.y - 40 * pk, s.x + 14 * pk, s.y) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
       // Towns and castles stand as real walls, towers and houses (structures.ts): no sprite.
-      if (lm3 || (STRUCT_KINDS.has(poi.kind) && peekStructure(g.seed, poi.id))) continue;
+      if (lm3 || (hasStructure(poi) && peekStructure(g.seed, poi.id))) continue;
       at(s, pk * (ar ? ar.scale : 1), () => {
         ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec);
         if ((poi.kind === 'town' || poi.kind === 'port') && this.light.night + this.light.warm > 0.05) {
@@ -7097,6 +7103,9 @@ export class World {
         quietly(() => drawShadows(ctx, layer, BASE, cam, light, this.casters, (c, a, z, d, keep, dS, bottom) => g3.clipOcc(c, a, z, d, keep, dS, bottom)));
       }
     }
+    // The Starforge's smoke stands among the land's sprites; its light goes over the night (below).
+    const seen = (x: number, y: number, d: number) => g3.occAt(x, d) > y - 1;
+    for (const f of g3.fires) if (f.kind !== 'star') objs.push({ d: f.d, draw: () => drawForgeSmoke(ctx, f, this.clock, W, seen, this.perf.lvl >= 2) });
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
     if (this.shadowLight && this.perf.lvl<2 && lighting() && !WILD_STILL() && !b && !this.scout.up)
       canopyLight(ctx,this.casters,this.shadowLight,cam.dp,this.clock,this.weather.cloud);
@@ -7133,6 +7142,9 @@ export class World {
     this.drawLight();
     this.nightSky.shine(ctx);   // after the tint: the night doesn't dull its own lights
     this.drawLavaGlow();
+    drawForgeLight(ctx, g3.fires, this.clock, W, H, this.light.night, seen);
+    const ash = b || this.inside ? 0 : ashShare(g.seed, p);
+    if (ash > 0.05) drawForgeAsh(ctx, this.clock, W, H, ash);
     this.drawEmbers(dt, !!b);
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
     for (let i = 0; i < this.wildGlows; i++) { const q = this.glows[i]; drawFireflies(ctx, q.x, q.y, q.k, this.clock, q.h, this.light.night, !!this.flight); }   // after the tint: they glow
@@ -7314,7 +7326,8 @@ export class World {
     if (this.clock - this.marksAt > 0.25 || !this.structPlaces.length) {
       const reach = (LANDMARK_VIEW + 200) / RADIUS, seen = SEA_VIEW / RADIUS;
       this.seaPlaces = this.chart.cachedPois().filter(q => this.hasSeaArt(q) && angle(q.p, p) < seen);
-      this.structPlaces = placesOf(seed).filter(q => STRUCT_KINDS.has(q.kind) && angle(q.p, p) < reach)
+      const forge = isleDistance(seed, p) < FORGE_VIEW ? forgeParts(seed) : [];   // all its works, from much farther off
+      this.structPlaces = [...placesOf(seed).filter(q => q.id !== STARFORGE_ID && hasStructure(q) && angle(q.p, p) < reach), ...forge]
         .sort((a, b) => angle(a.p, p) - angle(b.p, p));
     }
     const onChart = new Set((this.chart.structs ?? []).map(cs => cs.s.id));
@@ -7333,7 +7346,7 @@ export class World {
       }
       if (!s || onChart.has(s.id)) continue;
       const { bearing, d } = bearingOf(p, up, s.p);
-      if (d > LANDMARK_VIEW) continue;
+      if (d > (s.kind === 'forge' ? FORGE_VIEW : LANDMARK_VIEW)) continue;
       let fr = this.structFrames.get(s.id);
       if (!fr) {
         const sc = (v: V3) => [v[0] * RADIUS, v[1] * RADIUS, v[2] * RADIUS] as V3;
@@ -7375,7 +7388,7 @@ export class World {
       const chart = this.chart;
       this.farPlaces = chart.cachedPois().filter(q => {
         const c = chart.toChart(q.p);
-        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder' && !STRUCT_KINDS.has(q.kind) && !this.hasSeaArt(q);
+        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder' && !hasStructure(q) && !this.hasSeaArt(q);
       }).map(q => ({ ...q, cx: 0, cy: 0 }));
     }
     for (const q of this.farPlaces) {
@@ -7412,14 +7425,15 @@ export class World {
     for (const b of g3.farBoxes) {
       // On foot and from the airship the chart's 3D landmarks too (not in the catalog); near ones have their scout label from the near loop.
       const lm = !this.aboard ? this.chart.pois.find(x => x.id === b.id) : undefined;
-      const q = placeById(g.seed, b.id) ?? this.seaPlaces.find(x => x.id === b.id) ?? lm;
+      const q = placeById(g.seed, isForgePart(b.id) ? STARFORGE_ID : b.id) ?? this.seaPlaces.find(x => x.id === b.id) ?? lm;
       if (!q) continue;
       this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: (!this.aboard ? b.foot : b.y1) - b.y0 } });
-      if (this.scout.overlay > 0 && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: shownName(g, q), x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2, lm: q });
+      if (this.scout.overlay > 0 && !b.id.startsWith('forge:') && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: shownName(g, q), x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2, lm: q });
     }
     for (const s of this.markList) {
       // Castles, ruins and cities are real structures now (the far pass draws them, or will once laid out).
-      if (STRUCT_KINDS.has(placeById(g.seed, s.lm.id)?.kind ?? '')) continue;
+      const real = placeById(g.seed, s.lm.id);
+      if (real && hasStructure(real)) continue;
       const { bearing, d } = bearingOf(p, up, s.lm.p);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
       if (cd < 8) continue;

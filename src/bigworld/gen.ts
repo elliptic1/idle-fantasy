@@ -12,12 +12,14 @@ import { isletAt, isletLift } from './islets';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
-import { castleIn, placesInChunk, placesInRegion } from './places';
+import { castleIn, placesInChunk, placesInRegion, STARFORGE_ID } from './places';
 import { inMoat, nearMoat } from './ember-isle';
+import { ashShare, FORGE_OUT, FORGE_R, forgeGround, forgeTileOf, Ground, nearForge, type ForgeFrame } from './forge-ground';
+import { forgePartsOf } from './starforge3d';
 import { landmarkSpec } from './landmarks';
 import { formationLook, FORM_R, pickFormation, SEA_FORM } from './formations';
 import { seaKey, SEA_KINDS, seaLook, seaOnLand } from './sea3d';
-import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, STRUCT_REACH, structureOf, type RawTerrain, type Structure } from './structures';
+import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, STRUCT_REACH, structureOf, type RawTerrain, type Structure, type StructPlace } from './structures';
 
 export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
@@ -508,6 +510,11 @@ function catalogTileAt(seed: number, face: number, i: number, j: number): Tile {
 }
 /** Terrain of tile (face, i, j) before any town or castle is stamped on it (structures.ts lays them out on this). */
 export function rawTileAt(seed: number, face: number, i: number, j: number): Tile {
+  const t = wildTileAt(seed, face, i, j);
+  return onForge(seed, face, i, j) && forgeOver(seed, face, i, j, t, naturalAltitude(seed, face, i, j)) ? forgeT : t;
+}
+/** rawTileAt before the Starforge's own ground. */
+function wildTileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
   const sh = shapeAt(seed, face, i, j);   // before tileFields: a first look near a keep point samples other tiles
   const f = tileFields(seed, face, i, j);
@@ -557,20 +564,80 @@ export function wetAt(seed: number, p: V3): boolean {
   return tileFields(seed, t.face, t.i, t.j)[0] + (ds < 40 ? (40 - ds) / 40 * 0.08 : 0) < pl.seaLevel;
 }
 
+// ---- the Starforge's ground (forge-ground.ts) ----
+/** Beaches this near are ash (tiles). */
+const SAND_OUT = 200;
+const forgeFrames = new Map<number, ForgeFrame | null>();
+/** Where the Starforge stands, which way its great gate faces (the most open side) and how high its plateau lies. */
+export function forgeFrame(seed: number): ForgeFrame | null {
+  const hit = forgeFrames.get(seed);
+  if (hit !== undefined) return hit;
+  const t = forgeTileOf(seed);
+  if (!t) return null;   // (the place catalog is still being made)
+  const h = Math.round(Math.max(3, Math.min(12, naturalAltitude(seed, t.face, t.i, t.j))) * 4) / 4;
+  let best = [1, 0], bs = -1e9;
+  for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    let n = 0;
+    for (let r = FORGE_OUT - 16; r <= FORGE_OUT + 80; r += 16) for (const side of [-24, 0, 24]) {
+      const i = t.i + x * r - y * side, j = t.j + y * r + x * side;
+      if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) continue;
+      const a = naturalAltitude(seed, t.face, i, j);
+      n += a > 0 ? 1 - Math.min(20, Math.abs(a - h)) / 12 : 0;
+    }
+    if (n > bs) { bs = n; best = [x, y]; }
+  }
+  const f = { face: t.face, i: t.i, j: t.j, gx: best[0], gy: best[1], h };
+  if (forgeFrames.size > 8) forgeFrames.clear();
+  forgeFrames.set(seed, f);
+  return f;
+}
+const onForge = (seed: number, face: number, i: number, j: number) => {
+  const f = forgeFrame(seed);
+  return !!f && face === f.face && Math.abs(i - f.i) < SAND_OUT && Math.abs(j - f.j) < SAND_OUT;
+};
+let forgeT: Tile = Tile.Ground, forgeA = 0;
+/** Lay the forge's ground over natural tile t of height h (tiles): sets forgeT and forgeA, or returns false off it. */
+function forgeOver(seed: number, face: number, i: number, j: number, t: Tile, h: number): boolean {
+  const f = forgeFrame(seed);
+  if (!f || face !== f.face) return false;
+  const u = i - f.i, v = j - f.j, g = forgeGround(u * f.gx + v * f.gy, -u * f.gy + v * f.gx), s = g.share;
+  if (g.g === Ground.Natural) {
+    // Its ash lies thick on the beaches round it, thinning out.
+    if (t !== Tile.Sand || Math.hypot(u, v) + 22 * Math.sin(u * 0.07 + 1) * Math.sin(v * 0.09) > SAND_OUT - 24) return false;
+    forgeT = Tile.Ground; forgeA = h;
+    return true;
+  }
+  forgeA = (f.h + g.h) * s + h * (1 - s);
+  forgeT = g.g === Ground.Lava ? Tile.Lava : g.g === Ground.Road ? Tile.Road : Tile.Ground;
+  if (s >= 1) return true;
+  // The rim: the plateau melts into the land; into a high range it is cut, and leaves a cliff.
+  if (Math.abs(h - f.h) * 1.5 / (FORGE_OUT - FORGE_R) > SLOPE_MAX * 0.85) forgeT = Tile.Cliff;
+  else if (g.g === Ground.Ash && t !== Tile.Sand && s < (BLOCKED[t] ? 0.7 : t === Tile.Shallows ? 0.04 : 0.35)) forgeT = t;
+  return true;
+}
+
 /** Altitude (tiles) of tile (face, i, j). */
 export function altitudeAt(seed: number, face: number, i: number, j: number) {
+  const h = wildAltitudeAt(seed, face, i, j);
+  return onForge(seed, face, i, j) && forgeOver(seed, face, i, j, Tile.Ground, h) ? forgeA : h;
+}
+function wildAltitudeAt(seed: number, face: number, i: number, j: number) {
   const h = naturalAltitude(seed, face, i, j);
   if (aridLow(aridAt(seed, face, i, j, relW))) return h + rollAt(seed, face, i, j);
   relRan = false;
-  rawTileAt(seed, face, i, j);   // runs relief on the tile before it (sets relA) unless at sea
+  wildTileAt(seed, face, i, j);   // runs relief on the tile before it (sets relA) unless at sea
   return relRan ? relA + (relB ? rollAt(seed, face, Math.floor(relB.x), Math.floor(relB.y)) : rollAt(seed, face, i, j)) : h;
 }
 /** altitudeAt without the rolling ground: for the long-range planners, which look far past where the rivers are worked out. */
 export function broadAltitudeAt(seed: number, face: number, i: number, j: number) {
+  const h = wildBroadAltitudeAt(seed, face, i, j);
+  return onForge(seed, face, i, j) && forgeOver(seed, face, i, j, Tile.Ground, h) ? forgeA : h;
+}
+function wildBroadAltitudeAt(seed: number, face: number, i: number, j: number) {
   const h = naturalAltitude(seed, face, i, j);
   if (aridLow(aridAt(seed, face, i, j, relW))) return h;
   relRan = false;
-  rawTileAt(seed, face, i, j);
+  wildTileAt(seed, face, i, j);
   return relRan ? relA : h;
 }
 /** altitudeAt before the canyons and buttes. */
@@ -586,6 +653,7 @@ function naturalAltitude(seed: number, face: number, i: number, j: number) {
  * mountainside there (grade, tiles per tile): world.ts holds the party to the path while it climbs.
  */
 export function mountainTrailAt(seed: number, face: number, i: number, j: number) {
+  if (onForge(seed, face, i, j) && forgeOver(seed, face, i, j, Tile.Ground, 0)) return { on: false, grade: 0 };
   const sh = shapeAt(seed, face, i, j), f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
   if (!inRange(f, sea, sh)) return { on: false, grade: 0 };
   const sl = slopeOf(f, fdu, fdv, sea, sh), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj, sh);
@@ -609,6 +677,7 @@ export function walkSample(seed: number, face: number, i: number, j: number, out
   const th = inRange(f, sea, sh) ? trailHeight(seed, sea, face, i, j, h, sl, gi, gj, sh) : NaN;
   out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, i, j, sl, th === th);
   out.alt = th === th ? trailGround(h, th, sl) : h;
+  if (onForge(seed, face, i, j) && forgeOver(seed, face, i, j, out.tile as Tile, out.alt)) { out.tile = forgeT; out.alt = forgeA; }
   // Towns' and castles' walls (structures.ts) as tileAt stamps them: the long route's tile-by-tile check
   // planned straight through them (seed 14: a held heading stalled at Copperwick's wall and let go).
   const list = structsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
@@ -1137,6 +1206,12 @@ export function paletteBlend(seed: number, p: V3) {
     } else m.set(pal, (m.get(pal) ?? 0) + w);
     sum += w;
   }
+  // The Starforge has burnt the land round it to ash (forge-ground.ts), whatever the region's own look.
+  const ash = nearForge(seed, p) ? ashShare(seed, p) * sum : 0;
+  if (ash > 0) {
+    for (const [k, w] of m) if (ash >= sum) m.delete(k); else m.set(k, w * (1 - ash / sum));
+    m.set(BIOME.Lava, (m.get(BIOME.Lava) ?? 0) + ash);
+  }
   return [...m].map(([pal, w]) => ({ pal, w: w / sum })).sort((x, y) => y.w - x.w || x.pal - y.pal);
 }
 
@@ -1257,6 +1332,11 @@ export interface SkyCell {
 const skyOne = new Float32Array(NF);
 /** Low-res heightfield cell (face, ci, cj): sampled at its lattice corner from the same fields as the tiles. */
 export function skyCell(seed: number, face: number, ci: number, cj: number): SkyCell {
+  const c = wildSkyCell(seed, face, ci, cj), i = ci * SKY_CELL, j = cj * SKY_CELL;
+  if (onForge(seed, face, i, j) && forgeOver(seed, face, i, j, Tile.Ground, c.h)) return { ...c, h: forgeA, water: false, mountain: c.mountain && forgeT === Tile.Cliff, forest: false, snow: false };
+  return c;
+}
+function wildSkyCell(seed: number, face: number, ci: number, cj: number): SkyCell {
   const pl = planet(seed);
   latticePoint(seed, face, ci * SKY_CELL / LATTICE, cj * SKY_CELL / LATTICE, skyOne, 0);
   const e = skyOne[0], ridge = skyOne[1], pass = skyOne[2], moist = skyOne[4];
@@ -1829,6 +1909,7 @@ export function* lavaBlockSteps(seed: number, face: number, bx: number, by: numb
   const set = (i: number, j: number) => { mask[(j - y0) * B + i - x0] = 1; out.any = true; };
   const mid = tileCenter(face, x0 + B / 2, y0 + B / 2);
   if (nearMoat(seed, mid, B)) for (let j = y0; j < y0 + B; j++) for (let i = x0; i < x0 + B; i++) if (inMoat(seed, tileCenter(face, i, j))) set(i, j);
+  if (nearForge(seed, mid)) for (let j = y0; j < y0 + B; j++) for (let i = x0; i < x0 + B; i++) if (onForge(seed, face, i, j) && forgeOver(seed, face, i, j, Tile.Ground, forgeFrame(seed)!.h) && forgeT === Tile.Lava) set(i, j);
   let core = false;
   for (let gj = 0; gj <= B && !core; gj += LAVA_G * 2) for (let gi = 0; gi <= B; gi += LAVA_G * 2) if (lavaWeightAt(seed, face, (x0 + gi) / LAVA_G, (y0 + gj) / LAVA_G) >= LAVA_CORE) { core = true; break; }
   if (!core) return out;
@@ -2460,6 +2541,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
   const nearSpawn = angle(tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), pl.spawn) * RADIUS < 90;
   // The Molten Sea (ember-isle.ts): only chunks it can reach look at it tile by tile.
   const moat = nearMoat(seed, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), CHUNK);
+  const forge = nearForge(seed, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2));
   const wf = waterOf(seed, face, cx, cy), z = chunkZ(seed, face, cx, cy), keep = keepClear(seed, face, i0, j0);
   const keeps = keepPoints(seed, face, cx, cy).pts.length > 0;
   // Biome blend grid (used below for the colour mix), sampled first: its lava weights say whether
@@ -2521,6 +2603,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
       if (rolls) ground += butte ? rollAt(seed, face, Math.floor(butte.x), Math.floor(butte.y)) : rollAt(seed, face, i0 + i, j0 + j);
       if (quick && QUICK_OK[t] && quickAt(seed, face, i0 + i, j0 + j)) t = Tile.Quicksand;
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);
+      if (forge && onForge(seed, face, i0 + i, j0 + j) && forgeOver(seed, face, i0 + i, j0 + j, t, ground)) { t = forgeT; ground = forgeA; }
       const a4 = Math.max(0, Math.min(255, Math.round(ground * 4)));
       alt[j * CHUNK + i] = a4;
       if (lw === lw && t === Tile.Shallows) wl[j * CHUNK + i] = Math.min(a4, Math.max(0, Math.round(lw * 4)), NO_LEVEL - 1);
@@ -2551,7 +2634,7 @@ function chunkPicks(seed: number, face: number, cx: number, cy: number, tile: (i
     if ((h >>> 20) % 1000 < 125) want.push('marvel');
   } else {
     // Rev 7: towns, dungeons and castles come from the place catalog (places.ts), not every chunk.
-    if ((h >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy)) want.push('landmark');
+    if ((h >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy) && !forgeChunk(seed, face, cx, cy)) want.push('landmark');
   }
   if (ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8) want.unshift('shard');
   const placed: { i: number; j: number }[] = [];
@@ -2780,6 +2863,7 @@ export function rawTerrain(seed: number): RawTerrain {
         return out;
       },
       palette: p => familyOf(planet(seed).regions[regionAt(seed, p)]?.palette ?? 0),   // climates: towns keep their family's colours and layout
+      forge: () => forgeFrame(seed),
       castle: q => {   // a castle grows with its region's level and shows its style outside as well as in (structures.ts CASTLE_TIERS)
         const reg = planet(seed).regions[regionAt(seed, q.p)];
         return { level: reg ? levelOf(reg.level) : 0, style: castleStyle(seed, q.id, familyOf(reg?.palette ?? 0)) };
@@ -2845,6 +2929,7 @@ export function formationOfChunk(seed: number, face: number, cx: number, cy: num
   return out;
 }
 function formationAt(seed: number, face: number, cx: number, cy: number, s: { i: number; j: number; h: number }): Structure | null {
+  if (forgeChunk(seed, face, cx, cy)) return null;
   const c = chunkTerrain(seed, face, cx, cy), i0 = cx * CHUNK, j0 = cy * CHUNK, mid = (s.j - j0) * CHUNK + s.i - i0;
   const p = tileCenter(face, s.i, s.j), pl = planet(seed);
   const pal = paletteBlend(seed, p)[0].pal, atSea = c.tiles[mid] === Tile.Sea;
@@ -2883,7 +2968,7 @@ export function landmarkOfChunk(seed: number, face: number, cx: number, cy: numb
   if (hit !== undefined) return hit;
   let out: Poi | null = null;
   // Most chunks have none: the roll and the thinning first, before any terrain.
-  if ((ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy) >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy)) {
+  if ((ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy) >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy) && !forgeChunk(seed, face, cx, cy)) {
     const raw = chunkTerrain(seed, face, cx, cy), cat = catalogStructsOfChunk(seed, face, cx, cy), i0 = cx * CHUNK, j0 = cy * CHUNK;
     const tile = (i: number, j: number) => { const t = raw.tiles[j * CHUNK + i]; return cat.length ? stampOne(cat, face, i0 + i, j0 + j, t) : t; };
     out = chunkPicks(seed, face, cx, cy, tile, raw.water).find(q => q.kind === 'landmark') ?? null;
@@ -2979,16 +3064,42 @@ function catalogStructsOfChunk(seed: number, face: number, cx: number, cy: numbe
       list.push(s);
     }
   }
+  if (forgeChunk(seed, face, cx, cy)) {
+    const i0 = cx * CHUNK, j0 = cy * CHUNK;
+    for (const q of forgeParts(seed)) {
+      const s = structureOf(seed, q, rawTerrain(seed));
+      if (s && !(s.i + s.ext < i0 || s.i - s.ext >= i0 + CHUNK || s.j + s.ext < j0 || s.j - s.ext >= j0 + CHUNK)) list.push(s);
+    }
+  }
   if (chunkStructs.size > 4096) chunkStructs.clear();
   chunkStructs.set(key, list);
   return list;
+}
+const forgeList = new Map<number, StructPlace[]>();
+/** The Starforge's buildings (starforge3d.ts): the citadel, under the place's own id, and the works round it. */
+export function forgeParts(seed: number): StructPlace[] {
+  let l = forgeList.get(seed);
+  if (l) return l;
+  const f = forgeFrame(seed);
+  if (!f) return [];
+  if (forgeList.size > 8) forgeList.clear();
+  forgeList.set(seed, l = forgePartsOf(f));
+  return l;
+}
+/** Does chunk (cx, cy) reach the forge's ground? */
+function forgeChunk(seed: number, face: number, cx: number, cy: number) {
+  const f = forgeFrame(seed);
+  if (!f || f.face !== face) return false;
+  const du = Math.max(cx * CHUNK - f.i, f.i - cx * CHUNK - CHUNK + 1, 0), dv = Math.max(cy * CHUNK - f.j, f.j - cy * CHUNK - CHUNK + 1, 0);
+  return du * du + dv * dv < FORGE_OUT * FORGE_OUT;
 }
 /**
  * A far place's structure a step at a time, so seeing a castle on the horizon never stalls a frame:
  * generates at most `chunks` chunks of the raw terrain it is laid out on per call, then lays it out.
  * The structure (or null for a kind with none) once ready, undefined while still preparing.
  */
-export function structureStep(seed: number, q: { id: string; kind: string; tier?: string; name: string; p: V3; n?: number }, chunks = 1): Structure | null | undefined {
+export function structureStep(seed: number, q0: { id: string; kind: string; tier?: string; name: string; p: V3; n?: number }, chunks = 1): Structure | null | undefined {
+  const q = asForge(seed, q0);
   if (!STRUCT_KINDS.has(q.kind)) return null;
   const have = peekStructure(seed, q.id);
   if (have !== undefined) return have;
@@ -3006,5 +3117,7 @@ export function structureStep(seed: number, q: { id: string; kind: string; tier?
 }
 /** The structure of a catalog place (or null for a kind with none). */
 export function structureAt(seed: number, q: { id: string; kind: string; tier?: string; name: string; p: V3; n?: number }) {
-  return structureOf(seed, q, rawTerrain(seed));
+  return structureOf(seed, asForge(seed, q), rawTerrain(seed));
 }
+/** The Starforge is a dungeon of the catalog; as a structure it is the citadel of its works (forgeParts). */
+const asForge = <T extends { id: string }>(seed: number, q: T): T | StructPlace => q.id === STARFORGE_ID ? forgeParts(seed)[0] ?? q : q;
