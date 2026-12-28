@@ -70,7 +70,7 @@ import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type Exp
 import { flood, lineClear, planRoute, slopeCost, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
-import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, pathTiles, planTrip, stopLanding, stormAt, type Trip } from './bigworld/airship';
+import { AT_SHIP, bestLanding, clearField, flightPath, landingBy, landingVeto, parkNear, pathTiles, planTrip, stopLanding, stormAt, type Trip } from './bigworld/airship';
 import { heardOfPorts, anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { crossesMoat, inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, berthAt, onShip, type DeckScene } from './bigworld/deck';
@@ -733,7 +733,7 @@ export class World {
   /** The airship in the air: where to, the phase (0 lift-off, 1 cruise, 2 landing), height 0..1, the
    *  landing (clear ground, airship.ts), the waypoints still ahead (round the storms) and whether the
    *  landing has been checked on the live chart. */
-  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean; manual?: boolean; viewReady?: boolean; zoomed?: boolean; back?: number; zoom?: number } | null = null;
+  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; retryAt?: number; idle?: boolean; manual?: boolean; viewReady?: boolean; zoomed?: boolean; back?: number; zoom?: number } | null = null;
   private nextFlyCheck = 0;
   /**
    * Ships and ports (ports.ts, Todd 2026-12-15): the sea trip planned for the current destination and
@@ -1218,7 +1218,10 @@ export class World {
     // Only a teleport abandons a crossing. Offline travel already saved the remaining route.
     if (!resume) {
       if (w.voyage) { w.ship = { ...w.voyage.from }; w.voyage = undefined; this.waterKey = ''; }
-      if (this.flight) w.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, w.vehicles, false) ?? p };
+      if (this.flight) {
+        const land = this.flight.land ?? this.pos;   // (a planned landing is not checked on the full terrain until the ship comes in)
+        w.airship = { p: landingBy(this.game.seed, land, w.vehicles) ?? p };
+      }
       w.flight = undefined;
     }
     this.restoreTravel();
@@ -4540,27 +4543,24 @@ export class World {
     w.flight = { to: target, name, land: L.p, route: fl.route };
   }
   /**
-   * The landing checked on the live chart as the airship comes in (the plan used the base terrain): the
-   * spot and its four neighbours open grass or plains and nothing in airship.ts against it; else the
-   * nearest spot on the chart that is, else the best clear ground further out.
+   * The landing checked on the live chart as the airship comes in (the plan took a cheaper look): a clear
+   * field (airship.ts clearField) with nothing else against it; else the nearest one on the chart, else the
+   * best clear ground further out.
    */
   private confirmLanding(at: V3): V3 | null {
-    const seed = this.game.seed, wc = this.walkChart, c = wc.toChart(at);
-    const ok = (x: number, y: number) => {
-      if (x < 1 || y < 1 || x >= PLAN_WIN - 1 || y >= PLAN_WIN - 1) return false;
-      for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) if (!LAND_TILES.has(wc.tiles[(y + dy) * PLAN_WIN + x + dx])) return false;
-      return landingVeto(seed, wc.fromChart(x + 0.5, y + 0.5)) === null;
-    };
+    const seed = this.game.seed, ch = this.chart, c = ch.toChart(at);
+    if (landingVeto(seed, at) === null) return at;
     if (c) {
       const cx = Math.floor(c.x), cy = Math.floor(c.y);
-      if (landingVeto(seed, at) === null && ok(cx, cy)) return at;
-      for (let k = 1; k <= 24; k++) for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
+      for (let k = 1; k <= 40; k++) for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== k) continue;
-        if (ok(cx + dx, cy + dy)) return wc.fromChart(cx + dx + 0.5, cy + dy + 0.5);
+        const x = cx + dx + 0.5, y = cy + dy + 0.5;
+        if (!clearField(ch, x, y)) continue;
+        const p = ch.fromChart(x, y);
+        if (landingVeto(seed, p) === null) return p;
       }
     }
-    if (landingVeto(seed, at) === null) return at;
-    return bestLanding(seed, at, this.game.world!.vehicles, { exact: true })?.p ?? null;
+    return landingBy(seed, at, this.game.world!.vehicles);
   }
   /**
    * The airship: lift off, cruise toward the landing (round the storms, airship.ts), set down on the
@@ -4628,11 +4628,11 @@ export class World {
     }
     const toLand = angle(this.pos, fl.land!) * RADIUS;
     // Coming in: check the landing on the live chart (never set down on anything but clear ground).
-    if (fl.phase === 1 && !fl.checked && fl.route.length <= 1 && toLand < 20) {
+    if (fl.phase === 1 && !fl.checked && fl.route.length <= 1 && toLand < 20 && this.clock >= (fl.retryAt ?? 0)) {
       fl.checked = true;
       const ok = this.confirmLanding(fl.land!);
       if (ok && angle(ok, fl.land!) > 1e-9) { fl.land = ok; fl.route = [ok]; if (w.flight) { w.flight.land = ok; w.flight.route = fl.route; } }
-      else if (!ok) { fl.checked = false; this.reroute(fl.to, fl.name); }
+      else if (!ok) { fl.checked = false; fl.retryAt = this.clock + 5; this.reroute(fl.to, fl.name); }
     }
     if (fl.phase === 1 && fl.checked && fl.route.length <= 1 && angle(this.pos, fl.land!) * RADIUS < 1.5) fl.phase = 2;
     if (fl.phase === 2 && (fl.alt = Math.max(0, fl.alt - dt / 2.2)) <= 0) {

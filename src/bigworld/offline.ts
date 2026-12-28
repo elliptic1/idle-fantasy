@@ -8,7 +8,7 @@ import { STRUCT_KINDS } from './structures';
 import { LongRoute } from './route';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt, WaterKind } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
-import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
+import { AT_SHIP, bestLanding, flightPath, landingBy, parkNear, planTrip, type Trip } from './airship';
 import { refloatVoyage } from './pilot';
 import { heardOfPorts, AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
 import { isUnknownName } from './known-names';
@@ -448,6 +448,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     fl.route = route;
     if (route.length) return false;
+    // Live play plans on a cheaper look at the ground and checks the landing as it comes in: so does this walk.
+    fl.land = landingBy(seed, fl.land, veh) ?? fl.land;
     p = fl.land; w.airship = { p: fl.land }; w.flight = undefined;
     const walkIn = to ? Math.round(angle(p, to) * RADIUS) : 0;
     note(`The airship set down on clear ground${to ? ` near ${w.dest!.name}` : ''}${walkIn > 8 ? `; ${walkIn} paces on foot from there` : ''}.`);

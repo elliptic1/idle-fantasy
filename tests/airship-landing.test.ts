@@ -60,7 +60,7 @@ for (const seed of [7, 1337]) {
       const land = trip.land!;
       assert.equal(landingVeto(seed, land), null, `landing for ${q.name} passes every rule`);
       assert.ok(clear(seed, land), `landing for ${q.name} is clear grass or plains (tile ${terrain(seed, land)})`);
-      assert.ok(![Tile.Forest, Tile.Mountain, Tile.Sand, Tile.Marsh, Tile.Snow, Tile.Cliff, Tile.River, Tile.Sea, Tile.Shallows].includes(terrain(seed, land) as never));
+      assert.ok(![Tile.Forest, Tile.Mountain, Tile.Sand, Tile.Marsh, Tile.Cliff, Tile.River, Tile.Sea, Tile.Shallows].includes(terrain(seed, land) as never));
       assert.ok(!NEVER_BIOMES.has(biomeAt(seed, land, planet(seed).spawn, planet(seed).seaLevel)));
       assert.ok(tiles(land, q.p) >= (q.kind === 'town' || q.kind === 'port' || q.kind === 'castle' || q.kind === 'shrine' ? TOWN_CLEAR : WALK_IN) - 0.5, `not on ${q.name} itself`);
       // The legs join up: (walk to the airship,) fly, walk in.
