@@ -2,7 +2,7 @@
 // own selection of shops, halls and oddities (town-kinds.ts), so two towns differ in WHAT they have.
 //   hamlet  26 x 24: a lane, a green with the well, a chapel and its churchyard, a few shops, farms
 //   town    44 x 44: market square, temple hill with a graveyard, craftsmen's row, an inn quarter, lanes,
-//           often a wall or palisade with farms and a mill outside it, sometimes a river or a park
+//           often a stone wall with farms and a mill outside it, sometimes a river or a park
 //   city    64 x 68: all of that plus a river with bridges, a poor quarter of alleys, a rich terrace with a
 //           park up the great stairs, and the castle approach; ports add a quay, piers and a lighthouse.
 // Buildings have real interiors (town-rooms.ts): counters, shelves, back rooms, cellars and ladders, keepers and
@@ -168,7 +168,7 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
   // Every band of houses has a street along its foot (doors face south): the wall street inside the wall, the
   // lower street, the lane on the river's bank, the market's street, the upper street, the terrace walk.
   const walled = big || (!small && ihash(g.base, 3, 71) % 4 !== 0);
-  const stone = big || ihash(g.base, 4, 71) % 2 === 0;         // a stone wall, or a palisade
+  const gap = big || ihash(g.base, 4, 71) % 2 === 0;           // a way under the wall, for those who know it
   const wallY = small ? 0 : H - (big ? 10 : 8);                // the wall's row (an unwalled town keeps the bands)
   const ty = big ? 14 : 0;                                     // the terrace wall (cities)
   const castle = big ? { x: cx - 5, y: 1, w: 11, h: 3 } : null;
@@ -277,7 +277,7 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
     for (let x = 1; x <= right; x++) {
       const t = get(x, wallY);
       if (t === ROAD) continue;
-      set(x, wallY, stone ? T.BWall : T.Fence);
+      set(x, wallY, T.BWall);   // stone, as seen from outside (town3d.ts)
       wallMask[wallY * W + x] = 1;
     }
   }
@@ -765,7 +765,7 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
     if (b) { let y = b.y; while (get(b.x, y) !== BRIDGE && y < b.y + 4) y++; if (get(b.x, y) === BRIDGE) g.spot({ x: b.x, y }, 'bridge', 'on the old bridge'); }
   }
   if (big) { g.spot({ x: cx, y: ty }, 'stairs', 'on the great stairs'); g.spot({ x: cx, y: castle!.y + castle!.h }, 'castle', 'before the castle gate'); }
-  if (walled) g.spot({ x: mainAt(wallY), y: wallY }, 'gate', stone ? 'under the town gate' : 'at the palisade gate');
+  if (walled) g.spot({ x: mainAt(wallY), y: wallY }, 'gate', 'under the town gate');
 
   // ---- the market: stalls with their keepers, a cart, the statue ----------------------------------
   {
@@ -839,7 +839,7 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
     const w1 = g.npc('watchman', `Watchman ${g.name()}`, { x: m - 1, y: wallY - 1 }), w2 = big ? g.npc('watchman', `Watchman ${g.name()}`, { x: m + mw, y: wallY - 1 }) : -1;
     if (w1 >= 0) g.stops.push({ at: g.npcs[w1].at, kind: 'talk', npc: w1 });
     void w2;
-    if (stone) for (let t = 0; t < 40; t++) {
+    if (gap) for (let t = 0; t < 40; t++) {
       const x = ri(3, right - 3);
       if (Math.abs(x - m) < 8 || get(x, wallY) !== T.BWall || get(x, wallY - 1) !== FLOOR || get(x, wallY + 1) !== FLOOR) continue;
       if (!lane({ x, y: wallY - 1 }, 12) || !lane({ x, y: wallY + 1 }, 14)) continue;

@@ -19,9 +19,14 @@ const shots = [];
 for (const [tier, k, port] of [['hamlet', 2, 0], ['hamlet', 6, 0], ['town', 5, 0], ['town', 7, 0], ['town', 18, 1], ['city', 3, 0], ['city', 11, 0], ['city', 4, 1]]) {
   for (const roofs of [1, 0]) shots.push([`map-${tier}${port ? '-port' : ''}-${k}-${roofs ? 'roofs' : 'rooms'}`, `mode=map&tier=${tier}&k=${k}&port=${port}&roofs=${roofs}&z=${tier === 'city' ? 2 : 3}`]);
 }
+// Real towns, outside beside inside.
+for (let n = 0; n < 12; n++) shots.push([`pair-${n}`, `mode=pair&n=${n}&hour=12&weather=clear&port=${n % 3 === 2 ? 1 : 0}`]);
+shots.push(['pair-dusk', 'mode=pair&n=4&hour=18&weather=clear']);
+// A town in every country's look.
+for (let pal = 0; pal < 15; pal++) shots.push([`look-${pal}`, `mode=map&tier=town&k=5&pal=${pal}&z=2`]);
 for (const [tier, port, t] of [['hamlet', 0, 12], ['town', 0, 14], ['town', 0, 40], ['city', 0, 20], ['city', 0, 55], ['city', 1, 35]]) shots.push([`game-${tier}${port ? '-port' : ''}-${t}s`, `mode=game&tier=${tier}&port=${port}&t=${t}`]);
 try {
-  const page = await browser.newPage({ viewport: { width: 412, height: 915 } });
+  const page = await browser.newPage({ viewport: { width: 824, height: 915 } });
   page.on('pageerror', e => console.error('page error:', e.message));
   for (const [name, query] of shots) {
     if (!name.includes(only)) continue;

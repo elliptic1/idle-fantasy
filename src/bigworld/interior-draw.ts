@@ -4,18 +4,20 @@ import { ihash } from './noise';
 import { T, THEMES, type Floor, type Theme } from './interior';
 import { decorAt } from './squad';
 import { castleArt, castleTile, FLOORS, floorTexture, keepFloors, layFloors, textureSpecks } from './castle-draw';
-import { castleGate, townArt, townFeatures, townTile } from './town-draw';
-export { renderRoofs, type Roof } from './town-draw';
+import { castleGate, townArt, townFeatures, townTile, townTree, wearSkin } from './town-draw';
+import { HOME_SKIN, skinTheme, type TownSkin } from './town-skin';
+export { renderRoofs, renderTowers, type GateTower, type Roof } from './town-draw';
 
 export const TILE = 12;
 type Ctx = CanvasRenderingContext2D;
 
-/** Static floor art: walls with a lit top edge, floor speckle, carpet, stairs, throne, counters. */
-export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false): HTMLCanvasElement {
+/** Static floor art: walls with a lit top edge, floor speckle, carpet, stairs, throne, counters. Towns: in the look they have outside (`skin`). */
+export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false, skin: TownSkin = HOME_SKIN): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = f.w * TILE; c.height = f.h * TILE;
   const ctx = c.getContext('2d')!;
-  const th = THEMES[theme];
+  const th = f.tier ? skinTheme(skin) : THEMES[theme];
+  if (f.tier) wearSkin(skin);
   ctx.fillStyle = '#07060c';
   ctx.fillRect(0, 0, c.width, c.height);
   const at = (x: number, y: number) => x < 0 || y < 0 || x >= f.w || y >= f.h ? T.Wall : f.tiles[y * f.w + x];
@@ -32,7 +34,7 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
     const t = at(x, y), px = x * TILE, py = y * TILE;
     const h = ihash(seed, x, y);
     if (town && t >= T.Bridge || town && (t === T.Door || t === T.Counter || t === T.Down || t === T.Altar)) {
-      townTile(ctx, f, art!, t, x, y, px, py, h, at, theme);
+      townTile(ctx, f, art!, t, x, y, px, py, h, at, th.hazard);
       continue;
     }
     if (t === T.Wall) {
@@ -96,9 +98,9 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
         box(ctx, '#ffe066', px + 3, py + 1, 6, 1);
         break;
       case T.Road:
-        box(ctx, (x + y) % 2 ? '#c8b08a' : '#bea67e', px, py, TILE, TILE);
-        box(ctx, '#a08a64', px + (h % 7), py + ((h >>> 3) % 7), 4, 3);
-        box(ctx, '#d8c49c', px + ((h >>> 6) % 8), py + ((h >>> 9) % 8), 3, 2);
+        box(ctx, town ? (x + y) % 2 ? skin.road : skin.road2 : (x + y) % 2 ? '#c8b08a' : '#bea67e', px, py, TILE, TILE);
+        box(ctx, town ? skin.roadDark : '#a08a64', px + (h % 7), py + ((h >>> 3) % 7), 4, 3);
+        box(ctx, town ? skin.roadLight : '#d8c49c', px + ((h >>> 6) % 8), py + ((h >>> 9) % 8), 3, 2);
         break;
       case T.Board:
         box(ctx, '#5a3c26', px + 2, py + 6, 2, 6); box(ctx, '#5a3c26', px + 8, py + 6, 2, 6);
@@ -110,6 +112,7 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
         hallTile(ctx, t, px, py, h, th, at(x - 1, y), at(x, y - 1), at(x + 1, y), at(x, y + 1));
         break;
       case T.Tree:
+        if (town) { townTree(ctx, px, py, h); break; }
         box(ctx, '#00000030', px + 1, py + 9, 10, 3);
         box(ctx, '#5a3c26', px + 5, py + 6, 2, 5);
         box(ctx, ink, px, py - 4, 12, 11);
@@ -323,8 +326,8 @@ export function drawLamp(ctx: Ctx, px: number, py: number, clock: number) {
 }
 
 /** Animated tiles drawn over the static floor: hazards shimmer, the portal swirls. */
-export function drawLive(ctx: Ctx, f: Floor, theme: Theme, ox: number, oy: number, clock: number, x0: number, y0: number, x1: number, y1: number) {
-  const th = THEMES[theme];
+export function drawLive(ctx: Ctx, f: Floor, theme: Theme, ox: number, oy: number, clock: number, x0: number, y0: number, x1: number, y1: number, skin: TownSkin = HOME_SKIN) {
+  const th = f.tier ? skinTheme(skin) : THEMES[theme];
   for (let y = Math.max(0, y0); y <= Math.min(f.h - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(f.w - 1, x1); x++) {
     const t = f.tiles[y * f.w + x], px = ox + x * TILE, py = oy + y * TILE;
     if (t === T.Hazard && f.tier) {

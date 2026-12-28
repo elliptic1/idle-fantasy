@@ -987,6 +987,11 @@ export function structExt(q: { kind: string; tier?: string }) {
 /** Raster half size of a landmark (tiles): its outlying stones, shards and lanterns stay within it. */
 export const LM_EXT = 17;
 
+/** The seed of one place's layout and colours. */
+const placeHash = (seed: number, q: { id: string; n?: number }) => ihash(seed ^ 0x57c7, q.n ?? hashStr(q.id), 0x1d);
+/** The colour table (C_* slots) of a town or port seen from outside, without laying it out: its inside is painted from it (town-skin.ts). */
+export const townColours = (seed: number, q: { id: string; n?: number }, pal: number) => colourTable(pal, false, 0, '', placeHash(seed, q));
+
 export interface Ctx {
   seed: number; q: StructPlace; raw: RawTerrain; face: number; i0: number; j0: number; ext: number; S: number;
   tiles: Int16Array; alts: Float32Array; keep: { u: number; v: number; r?: number }[];
@@ -1008,7 +1013,7 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   const R = kind === 'castle' ? CASTLE_TIERS[ctier].R : STRUCT_R[tier] ?? 15;
   const ext = structExt(q);
   const S = 2 * ext + 1;
-  const h = ihash(seed ^ 0x57c7, q.n ?? hashStr(q.id), 0x1d);
+  const h = placeHash(seed, q);
   // Against a mountain or a shore the walls would ring half rock: the layout's middle moves (up to
   // SHIFT_K R) toward the open ground, the place's own spot staying open inside the walls.
   // (A landmark stands on its own spot: it is what the party walks up to.)
@@ -1143,7 +1148,7 @@ function openShift(raw: RawTerrain, face: number, i: number, j: number, R: numbe
   return best;
 }
 
-const hashStr = (s: string) => { let h = 2166136261; for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619); return h >>> 0; };
+function hashStr(s: string) { let h = 2166136261; for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619); return h >>> 0; }
 
 const tileOfPoint = (p: V3) => tileOf(p);
 

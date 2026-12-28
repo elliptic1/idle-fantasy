@@ -40,7 +40,7 @@ test('town lights follow the clock: off at noon, on at dusk and full at midnight
 test('the town view draws the lamp posts and the night light map', () => {
   const src = readFileSync(new URL('../src/world.ts', import.meta.url), 'utf8');
   assert.match(src, /drawTownLampPosts\(ctx, this\.townLightsFor\(s\.map\)/);
-  assert.match(src, /drawTownNight\(ctx, this\.lightMap, W, H, this\.skyTint, lights, this\.light/);
+  assert.match(src, /drawTownNight\(ctx, this\.lightMap, W, H, s\.glow \? tintMul\(s\.glow, this\.skyTint\) : this\.skyTint, lights, this\.light/);
 });
 
 test('lamps give back the light the night took, never a haze over the colours', () => {

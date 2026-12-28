@@ -13,7 +13,7 @@
 
 import { T, type Floor } from './interior';
 import type { DayLight } from './sky';
-import { roofFront, roofWindows } from './town-kinds';
+import { roofWindows } from './town-kinds';
 
 type Ctx = CanvasRenderingContext2D;
 const TILE = 12;
@@ -63,10 +63,9 @@ export function houseLights(m: Floor): TownLight[] {
   const out: TownLight[] = [];
   (m.buildings ?? []).forEach((b, bi) => {
     const w = b.w * TILE, hh = b.h * TILE;
-    const front = roofFront(b);
     const dx = (b.door.x - b.x) * TILE;
     const top = b.y * TILE;
-    for (const wx of roofWindows(b)) out.push({ x: b.x * TILE + wx + 3, y: top + hh - front + 3 + 2.5, kind: 'window', r: 20, b: bi });
+    for (const [wx, wy] of roofWindows(b)) out.push({ x: b.x * TILE + wx + 3, y: top + wy + 2.5, kind: 'window', r: 20, b: bi });
     const right = dx + 12 < w - 3;
     out.push({ x: b.x * TILE + (right ? dx + 12 : dx - 1), y: top + hh - 8, kind: 'door', r: 26, b: bi });
   });

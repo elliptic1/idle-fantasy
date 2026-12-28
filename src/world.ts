@@ -22,9 +22,10 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, paletteBlend, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, LAYOUT_REV, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
-import { drawLamp, drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
+import { drawLamp, drawLive, renderFloor, renderRoofs, renderTowers, TILE, type GateTower, type Roof } from './bigworld/interior-draw';
+import { blendOf, skinTheme, townSkin, type TownSkin } from './bigworld/town-skin';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
 import { compass, farWords, KIND_WORD, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
@@ -518,6 +519,8 @@ interface Offer { slot: number; tier: number; price: number; label: string; bit:
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
 interface Inside {
   plan: InteriorPlan; floor: number; map: Floor; art: HTMLCanvasElement;
+  /** Towns: the colours they have outside, and the light of the country they stand in. */
+  skin?: TownSkin; glow?: number[]; towers?: GateTower[];
   /** Lead hero position in tiles, the cell it last entered, the route ahead and the cells behind (followers). */
   x: number; y: number; cell: Cell; route: Cell[]; trail: Cell[];
   goal: Goal | null; stepIn: number;
@@ -8407,6 +8410,12 @@ export class World {
     const s = this.inside!, g = this.game;
     s.floor = n;
     const castle = s.plan.kind === 'castle';
+    if (s.plan.kind === 'town') {
+      const pal = this.planet.regions[s.plan.region]?.palette ?? this.palette;
+      const ground = paletteBlend(g.seed, s.poi.p);
+      s.skin = townSkin(g.seed, placeById(g.seed, s.plan.id) ?? s.plan, pal, ground);
+      s.glow = blendOf(ground, i => lightOf(i).tint).map(Math.round);
+    }
     if (s.plan.kind === 'town' || castle) resetLayout(this.progress(), LAYOUT_REV[s.plan.kind as 'town' | 'castle']);
     s.map = generateFloor(s.plan, n, DAY(), { unlocked: this.townUnlocked(), ...(castle ? { secrets: this.townRec().cx ?? 0 } : {}) });
     const qv = s.quest;
@@ -8415,8 +8424,9 @@ export class World {
       s.map = cast.floor;
       Object.assign(qv, { floor: n, contact: cast.contact, local: cast.local, extra: cast.extra, extraRole: cast.extraRole, order: cast.order, talked: [] });
     }
-    s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n), s.plan.kind === 'dungeon');
-    s.roofs = s.map.buildings && s.map.tier ? renderRoofs(s.map, hash(g.seed, hashId(s.plan.id), 5)) : null;
+    s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n), s.plan.kind === 'dungeon', s.skin);
+    s.roofs = s.map.buildings && s.map.tier ? renderRoofs(s.map, hash(g.seed, hashId(s.plan.id), 5), s.skin) : null;
+    s.towers = s.map.tier ? renderTowers(s.map, s.skin) : undefined;
     s.camX = s.map.start.x; s.camY = s.map.start.y; s.note = null;
     followSnap(s.follow, s.camX, s.camY);
     const st = s.map.start;
@@ -10007,7 +10017,7 @@ export class World {
   }
 
   private drawInside() {
-    const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
+    const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = s.skin ? skinTheme(s.skin) : THEMES[s.plan.theme];
     box(ctx, '#07060c', 0, 0, W, H);
     // A closer camera that follows the party around the map, clamped to its edges (towns and castles:
     // the leader; dungeons: the middle of the squad). Same tile size on screen as the overworld.
@@ -10054,7 +10064,7 @@ export class World {
       ctx.restore();
     }
     const x0 = Math.floor(-ox / TILE) - 2, y0 = Math.floor(-oy / TILE) - 2;
-    drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2);
+    drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2, s.skin);
     const life = s.life;
     // Castle torches flicker on the walls (town-life.ts decor).
     if (life) for (const d of life.decor) if (d.kind === 'torch' && d.at.x >= x0 && d.at.y >= y0 && d.at.x <= x0 + W / Z / TILE + 4 && d.at.y <= y0 + H / Z / TILE + 4) drawTorchGlow(ctx, ox + d.at.x * TILE, oy + d.at.y * TILE, this.clock, d.at.x * 7 + d.at.y);
@@ -10157,6 +10167,7 @@ export class World {
       });
     }
     // Roofs: drawn in depth order with everyone else; the one the leader is under lifts away.
+    for (const t of s.towers ?? []) objs.push({ y: t.sort, draw: () => ctx.drawImage(t.c, ox + t.x, oy + t.y) });
     for (const r of s.roofs ?? []) {
       const b = r.b;
       if (b.x * TILE + ox > W / Z + 2 || (b.x + b.w) * TILE + ox < -2 || (b.y + b.h) * TILE + oy < -2 || b.y * TILE - 20 + oy > H / Z) continue;
@@ -10254,7 +10265,7 @@ export class World {
       // town back up in its own colours (Todd 2026-12-13, 2026-12-23).
       this.lightMap ??= Object.assign(document.createElement('canvas'), { width: W, height: H });
       const lights = this.townLightsFor(m), blds = m.buildings ?? [];
-      drawTownNight(ctx, this.lightMap, W, H, this.skyTint, lights, this.light, this.clock, (x, y) => ({ x: (ox + x) * Z, y: (oy + y) * Z }), Z, l => {
+      drawTownNight(ctx, this.lightMap, W, H, s.glow ? tintMul(s.glow, this.skyTint) : this.skyTint, lights, this.light, this.clock, (x, y) => ({ x: (ox + x) * Z, y: (oy + y) * Z }), Z, l => {
         if (l.b === undefined) return true;
         const b = blds[l.b];
         return !(b.enter && s.x > b.x - 0.5 && s.x < b.x + b.w - 0.5 && s.y > b.y - 0.5 && s.y < b.y + b.h - 0.5);

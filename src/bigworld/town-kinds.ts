@@ -135,12 +135,14 @@ export const FIRST_NAMES = ['Ada', 'Bram', 'Cora', 'Dunstan', 'Elsa', 'Fenn', 'G
 
 /** Roof art geometry shared by the drawing (interior-draw) and the night lights (town-night.ts), in town pixels (a tile is 12). */
 const NO_WINDOWS = new Set<BuildingKind>(['barn', 'crypt', 'lighthouse', 'stable', 'warehouse', 'fortune', 'mill']);
-/** Height of the front wall under the eaves. */
-export function roofFront(b: Pick<Building, 'h'>) { const hh = b.h * 12; return Math.min(hh - 8, Math.round(hh * 0.42), 24); }
-/** Left edges (x from the building's left) of its lit front windows; each is 6 wide and 5 high, 3 below the eaves. */
-export function roofWindows(b: Pick<Building, 'kind' | 'x' | 'w' | 'door'>): number[] {
+/** Height of the front wall under the eaves: tall fronts, two storeys where there is room, as the houses stand outside. */
+export function roofFront(b: Pick<Building, 'h'>) { const hh = b.h * 12; return Math.min(hh - 8, Math.round(hh * 0.5), 34); }
+/** Two storeys: a floor beam and a second row of windows. */
+export const twoStoreys = (b: Pick<Building, 'h'>) => roofFront(b) >= 24;
+/** Top left corners (from the building's own) of its front windows, each 6 wide and 5 high: a row per storey. */
+export function roofWindows(b: Pick<Building, 'kind' | 'x' | 'w' | 'h' | 'door'>): [number, number][] {
   if (NO_WINDOWS.has(b.kind)) return [];
-  const w = b.w * 12, dx = (b.door.x - b.x) * 12, out: number[] = [];
-  for (let wx = 4; wx < w - 6; wx += 14) if (Math.abs(wx + 2 - (dx + 6)) > 8) out.push(wx);
+  const w = b.w * 12, hh = b.h * 12, dx = (b.door.x - b.x) * 12, top = hh - roofFront(b) + 3, out: [number, number][] = [];
+  for (const y of twoStoreys(b) ? [top, hh - 10] : [top]) for (let wx = 4; wx < w - 6; wx += 14) if (Math.abs(wx + 2 - (dx + 6)) > 8) out.push([wx, y]);
   return out;
 }
