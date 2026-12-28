@@ -1,3 +1,4 @@
+import { gearInlay } from './gear-inlay';
 import { drawGroundLantern, drawLantern, drawStaffLight, lightKindOf, lightsOut } from './lights';
 import { logical } from './projection';
 // The party on screen: formation, equipped gear drawn on the heroes, and battle presentation.
@@ -1144,7 +1145,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     } else if (prop) {
       // [jobs] bow / harp in hand; the bowstring pulls back during the shot
       const pull = wType === 'shoot' && m >= 0 && m < 0.45 ? ease(m / 0.45) : 0;
-      drawProp(ctx, prop, hx - 2 + offX, hy + (guard && prop === 'bow' ? 8 : 2) + offY, tierGlow, pull);
+      drawProp(ctx, prop, hx - 2 + offX, hy + (guard && prop === 'bow' ? 8 : 2) + offY, tierGlow, pull, gearInlay(g.gear[i * 3].level));
       if (wType === 'strum' && (m >= 0 || c >= 0)) {
         const u = m >= 0 ? m : c;
         for (let k = 0; k < 3; k++) {

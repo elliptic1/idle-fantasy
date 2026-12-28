@@ -8,13 +8,13 @@ import assert from 'node:assert/strict';
 (globalThis as any).document ??= { createElement: () => { const c: any = { width: 0, height: 0, getContext: () => ({ createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img: any) => { c.img = img; } }) }; return c; } };
 
 const { heroLook, classness, outfitStage } = await import('../src/outfit');
-const { heroDress: dressAt, isChristmas } = await import('../src/art');
+const { heroDress: dressAt, isChristmas, item, itemHD, gearHD, heroKit } = await import('../src/art');
 /** An ordinary day, so these tests also pass on December 25 (Santa hats, below). */
 const JUNE = new Date(2026, 5, 1, 12).getTime(), XMAS = new Date(2026, 11, 25, 12).getTime();
 const heroDress = (g: Parameters<typeof dressAt>[0], h: number) => dressAt(g, h, JUNE);
 const { buildHeroHD, POSE } = await import('../src/hero-hd');
 const { buildFront } = await import('../src/hero-front');
-const { newGame } = await import('../src/economy');
+const { newGame, gearLevel } = await import('../src/economy');
 const { JOBS, jobOf } = await import('../src/jobs/data');
 const { rampFrom } = await import('../src/pix');
 
@@ -156,5 +156,42 @@ test('Mira and Iona have eyelashes and long hair in every job, in portraits and 
     // a hood hides the hair from behind
     const back = heroLook(j, d).look.head === 'hood' ? [] : ['back', 'back3'] as const;
     for (const k of [2, 3]) for (const v of ['front', 'front3', 'side', ...back] as const) assert.equal(differs(px(d, k, v), px(bare, k, v)), girl, `${JOBS[j].name} ${v} ${k}x`);
+  }
+});
+
+test('each gear purchase changes rendered pixels even below the forge level floor', () => {
+  globalThis.ImageData ??= class {
+    constructor(public data: Uint8ClampedArray, public width: number, public height: number) {}
+  } as typeof ImageData;
+  const pixels = (canvas: HTMLCanvasElement) => (canvas as HTMLCanvasElement & { img: ImageData }).img.data;
+  const g = newGame(JUNE, 42);
+  for (const [job, entry] of JOBS.entries()) {
+    g.heroes[0].job = job;
+    for (const slot of [0, 1]) {
+      const row = g.gear[slot];
+      row.tier = 4;
+      row.level = 6;
+      const render = () => {
+        const icon = item(g, slot, row, false);
+        const hd = itemHD(g, slot, 2);
+        assert.equal(gearHD(icon, 2), hd);
+        return [pixels(icon), pixels(hd)];
+      };
+      const floor = gearLevel(row), before = render();
+      const dress = heroDress(g, 0);
+      const prop = slot === 0 ? heroKit(g, 0).propInlay : undefined;
+      row.level++;
+      assert.equal(gearLevel(row), floor);
+      render().forEach((after, n) => assert.notDeepEqual(after, before[n], `${entry.name}, gear slot ${slot}, raster ${n}`));
+      if (prop) assert.notEqual(heroKit(g, 0).propInlay, prop, entry.name);
+      if (slot === 1 && entry.armor !== 'shield') {
+        const after = heroDress(g, 0);
+        assert.notEqual(after.key, dress.key);
+        for (const view of ['front', 'side', 'back'] as const) {
+          const renderBody = (d: typeof dress) => pixels(buildHeroHD(job, POSE.IDLE, d, false, 2, view).c);
+          assert.notDeepEqual(renderBody(after), renderBody(dress), `${entry.name}, ${view}`);
+        }
+      }
+    }
   }
 });

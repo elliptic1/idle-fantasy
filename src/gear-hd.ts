@@ -8,9 +8,10 @@
 // maps back to a continuous icon position, the same part tests decide material and part, and a
 // continuous light value (across the blade, radial on gems and orbs, left-to-right on a shield
 // face) is dithered into the 4-shade ramp, then bevelled, outlined, runed and glowed like the icon.
+import { paintGearInlay } from './gear-inlay';
 import { forgePalette, generate, type ForgeHD, type GearType } from './sprite-forge.js';
 
-export interface GearKey { seed: string; type: GearType; level: number; tier: number }
+export interface GearKey { seed: string; type: GearType; level: number; tier: number; inlay?: string }
 
 const N = 24, C = 23, CX = 11;
 const OUTLINE: [number, number, number] = [0x14, 0x0e, 0x1e];
@@ -380,6 +381,7 @@ export function buildGearHD(key: GearKey, size: number): HTMLCanvasElement | nul
       k++;
     }
   }
+  if (key.inlay) paintGearInlay(px, kind, size, key.type !== 'shield', key.inlay);
   const c = document.createElement('canvas');
   c.width = c.height = size;
   c.getContext('2d')!.putImageData(new ImageData(px, size, size), 0, 0);

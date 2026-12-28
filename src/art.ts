@@ -8,6 +8,7 @@ import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
 import { JOBS, jobOf } from './jobs/data';
 import { BIOMES } from './palettes';
 import type { Context, RGB } from './pix';
+import { gearInlay, paintGearInlay } from './gear-inlay';
 import { buildGearHD, type GearKey } from './gear-hd';
 import { heroLook } from './outfit';
 import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdHandAt, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, yawOf, type Dress, type View } from './hero-hd';
@@ -30,7 +31,7 @@ export function box(ctx: Context, color: string, x: number, y: number, w: number
 }
 
 
-// ---------------------------------------------------------------- gear icon (sprite-forge, unchanged pixels)
+// ---------------------------------------------------------------- gear icon
 
 const itemCache = new Map<string, HTMLCanvasElement>();
 const temper = ['#efad52', '#75d6cc', '#c5a6fe', '#f38696', '#aed777'];
@@ -43,8 +44,11 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 24;
     const ctx = canvas.getContext('2d')!;
-    ctx.putImageData(new ImageData(result.pixels, 24, 24), 0, 0);
-    itemInfo.set(canvas, { seed: `${g.seed}:${i}`, type, level: gearLevel(row), tier: row.tier, detail });
+    const inlay = i % 3 < 2 ? gearInlay(row.level) : undefined;
+    const pixels = inlay ? result.pixels.slice() : result.pixels;
+    if (inlay) paintGearInlay(pixels, result.kind, 24, i % 3 === 0, inlay);
+    ctx.putImageData(new ImageData(pixels, 24, 24), 0, 0);
+    itemInfo.set(canvas, { seed: `${g.seed}:${i}`, type, level: gearLevel(row), tier: row.tier, inlay });
     if (detail && row.level > 0) {
       const mark = temper[row.level % temper.length];
       const pips = 1 + row.level % 5;
@@ -61,7 +65,7 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
 }
 
 /** Which forge item each icon canvas shows, so an icon can be swapped for its hi-res raster. */
-const itemInfo = new WeakMap<HTMLCanvasElement, GearKey & { detail: boolean }>();
+const itemInfo = new WeakMap<HTMLCanvasElement, GearKey>();
 const gearHdCache = new Map<string, HTMLCanvasElement>();
 
 /**
@@ -72,7 +76,7 @@ const gearHdCache = new Map<string, HTMLCanvasElement>();
 export function itemHD(g: Game, i: number, res: number, units = 16): HTMLCanvasElement {
   const row = g.gear[i];
   if (res < 2) return item(g, i, row, false);
-  const key: GearKey = { seed: `${g.seed}:${i}`, type: gearType(g, i), level: gearLevel(row), tier: row.tier };
+  const key: GearKey = { seed: `${g.seed}:${i}`, type: gearType(g, i), level: gearLevel(row), tier: row.tier, inlay: i % 3 < 2 ? gearInlay(row.level) : undefined };
   return gearRaster(key, res, units) ?? item(g, i, row, false);
 }
 
@@ -84,7 +88,7 @@ export function gearHD(icon: HTMLCanvasElement, res: number, units = 16): HTMLCa
 
 function gearRaster(key: GearKey, res: number, units: number) {
   const size = Math.round(units * res);
-  const id = `${key.seed}|${key.type}|${key.level}|${key.tier}|${size}`;
+  const id = `${key.seed}|${key.type}|${key.level}|${key.tier}|${key.inlay ?? ''}|${size}`;
   const hit = gearHdCache.get(id);
   if (hit) return hit;
   const c = buildGearHD(key, size);
@@ -179,8 +183,9 @@ function gearDress(g: Game, h: number): Dress {
     const suit = a.suit && a.suit.style !== 'padded' ? a.suit : null;
     const armor: Dress['armor'] = suit ? { style: suit.style as 'chain' | 'scale' | 'plate', pads: rampHex(...suit.pads), gem: suit.jewelled ? rampHex(...suit.gem) : null, spikes: suit.spikes } : null;
     const metal = suit ? suit.body : a.palette.metal;
-    const key = [...metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style, 't' + arow.tier, ...(suit ? [...suit.pads, ...suit.gem] : [])].join('');
-    return { key, tier: arow.tier, metal: rampHex(...metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, armor, style: aType === 'armor' ? style : '' };
+    const armorInlay = aType === 'shield' ? undefined : gearInlay(arow.level);
+    const key = [armorInlay, ...metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style, 't' + arow.tier, ...(suit ? [...suit.pads, ...suit.gem] : [])].join('');
+    return { key, tier: arow.tier, metal: rampHex(...metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, armor, armorInlay, style: aType === 'armor' ? style : '' };
   });
 }
 
@@ -344,6 +349,7 @@ function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
     b.line(-4, hy + 1, -6, hy + 3, accent, 2);
     b.rect(-4, hy + 1, 8, 1, look >= 3 ? trim : accent, 2);
   }
+  if (dress.armorInlay) b.rect(-1, -10 + y, 3, 2, b.mat(rampFrom(dress.armorInlay)), 3);
   return sprite(b);
 }
 
@@ -514,6 +520,7 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
     b.dot(0, hy - 5, gold, 4, 1);
     b.dot(0, hy - 6, trimC, 4, 0);
   }
+  if (dress.armorInlay) b.rect(-1, -10 + y, 3, 2, b.mat(rampFrom(dress.armorInlay)), 3);
   return sprite(b);
 }
 
@@ -650,9 +657,12 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
 }
 
 // [jobs] Hand-held props drawn instead of the weapon icon (the gear row stays a dagger).
-export function drawProp(ctx: Context, kind: 'bow' | 'harp', x: number, y: number, glow: string, pull: number) {
+export function drawProp(ctx: Context, kind: 'bow' | 'harp', x: number, y: number, glow: string, pull: number, inlay?: string) {
   if (kind === 'bow') {
-    for (let k = -7; k <= 7; k++) box(ctx, '#7c5038', x + 3 - Math.round(Math.abs(k) * Math.abs(k) / 16), y - 8 + k, 2, 1);
+    for (let k = -7; k <= 7; k++) {
+      const band = Math.abs(k) === 3 || Math.abs(k) === 4;
+      box(ctx, (band && inlay) || '#7c5038', x + 3 - Math.round(k * k / 16), y - 8 + k, 2, 1);
+    }
     box(ctx, glow, x + 3, y - 15, 1, 1); box(ctx, glow, x + 3, y - 1, 1, 1);
     const sx = x - Math.round(pull * 4);
     box(ctx, '#e8e0d0', sx, y - 14, 1, 13);
@@ -660,7 +670,7 @@ export function drawProp(ctx: Context, kind: 'bow' | 'harp', x: number, y: numbe
   } else {
     box(ctx, ink, x - 1, y - 15, 9, 14);
     box(ctx, '#c08a3c', x, y - 14, 2, 12);
-    box(ctx, '#e8b848', x, y - 14, 7, 2);
+    box(ctx, inlay ?? '#e8b848', x, y - 14, 7, 2);
     for (let k = 0; k < 3; k++) box(ctx, '#f4eee2', x + 2 + k * 2, y - 12, 1, 10 - k * 2);
     box(ctx, glow, x + 6, y - 15, 1, 1);
   }
@@ -712,7 +722,7 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     if (mirror && !o.prop) ctx.scale(-1, 1);   // a bow / harp is held string-out whichever way
     ctx.imageSmoothingEnabled = false;
     if (sw && !o.prop) { sw.trail?.(ctx); ctx.rotate(sw.angle + sw.aim * AIM[view] * (mirror ? -1 : 1)); ctx.translate(-sw.slide, sw.slide); }
-    if (o.prop) drawProp(ctx, o.prop, o.res && o.prop === 'harp' ? -5 : -2, o.res && o.prop === 'harp' ? 9 : 6, '#fff6d0', sw?.pull ?? 0);   // carried low, clear of the face (the big harp further out in the close-ups)
+    if (o.prop) drawProp(ctx, o.prop, o.res && o.prop === 'harp' ? -5 : -2, o.res && o.prop === 'harp' ? 9 : 6, '#fff6d0', sw?.pull ?? 0, o.propInlay);   // carried low, clear of the face (the big harp further out in the close-ups)
     else if (sw && !sw.show) { ctx.restore(); return; }
     else ctx.drawImage(gearHD(o.gear!, res, 18), -4.5, -13.5, 18, 18);
     if (o.light === 'staff' && !o.prop) drawStaffLight(ctx, 11, -11, o.clock ?? 0);   // [lights] the staff's head burns after dark
@@ -798,7 +808,7 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   ctx.restore();
 }
 /** What a hero walks about with: the weapon icon (or the job's bow / harp) and a shield if one is equipped. */
-export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; ring?: string; /** [lights] what the hero lights after dark (lights.ts). */ light?: LightKind; swing?: Swing }
+export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; propInlay?: string; ring?: string; /** [lights] what the hero lights after dark (lights.ts). */ light?: LightKind; swing?: Swing }
 /**
  * The weapon in a fight seen from any side (party.ts): its angle as the back view swings it, how much of a
  * straight thrust it is (`aim` 1: the point goes toward the foe, whichever way that is on screen), how far up
@@ -816,6 +826,7 @@ export function heroKit(g: Game, i: number): WalkerKit {
     gear: prop ? undefined : item(g, i * 3, g.gear[i * 3], false),
     shield: gearType(g, i * 3 + 1) === 'shield' ? item(g, i * 3 + 1, g.gear[i * 3 + 1], false) : undefined,
     prop,
+    propInlay: prop ? gearInlay(g.gear[i * 3].level) : undefined,
     ring: ringGem(g, i) ?? undefined,
     light: lightKindOf(g.heroes[i].job),
   };

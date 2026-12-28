@@ -26,6 +26,7 @@ export interface Dress {
   motif: number;
   cloak: null | { body: RGB[]; lining: RGB[]; len: number; wide: boolean; hem: boolean; stripe: boolean };
   style?: string;
+  armorInlay?: string;
   /**
    * Equipped body armour, drawn over whatever the outfit is (robe, tunic, gi) as the item's icon
    * shows it: the suit in `metal`, its pauldrons, and at high tiers a gold edge and gem.
@@ -461,6 +462,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const metal = b.mat(dress.metal);
   const metal2 = b.mat(shade(dress.metal, -1));
   const suit = dress.armor ?? null;
+  const inlay = dress.armorInlay ? b.mat(rampFrom(dress.armorInlay)) : null;
   const pad = suit ? b.mat(suit.pads) : metal, pad2 = suit ? b.mat(shade(suit.pads, -1)) : metal2;
   const leather = b.mat(LEATHER);
   const boot = b.mat(BOOT);
@@ -770,6 +772,8 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     b.z = 0;
   }
 
+  if (!dress.helm) armorClasp(lx, T + 3.8);
+
   // ---- neck and head
   const hx = lx + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
   b.cyl(lx - 1, T - 1.6, 2, 2, skin);
@@ -787,6 +791,12 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   return sprite(b);
 
   // ================================================================ parts
+
+  function armorClasp(x: number, y: number) {
+    if (inlay === null) return;
+    b.ell(x, y, 1.5, 1.2, inlay);
+    b.rect(x - 0.75, y - 0.5, 1.5, 1, inlay, 3);
+  }
 
   function emblem(cx: number, cy: number, under: number) {
     const m = trim, t = px * 2;
@@ -1168,7 +1178,11 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     const sw = P.hair, up = P.hairUp;
     const skull = () => b.ell(hx, hy + 0.2, 3.9, 3.9, skin, { bias: 0.08 });
     const eyes = () => face(hx, hy + 1.2, 2.8);
-    if (dress.helm) { helmFront(hx, hy, metal); return; }
+    if (dress.helm) {
+      helmFront(hx, hy, metal);
+      armorClasp(hx, hy - 2.3);
+      return;
+    }
     switch (L.head) {
       case 'hair':
         skull(); hairFront(hx, hy, hk === 'none' ? 'spiky' : hk); eyes();
@@ -1586,6 +1600,8 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.limb(lx - 1.6, T + 0.2, lx - 3.4 + walkSway * 0.6, T + 2.2 - P.hairUp * 0.6, 0.7, acc);
       b.limb(lx - 3.4 + walkSway * 0.6, T + 2.2 - P.hairUp * 0.6, lx - 4.4 + walkSway * 1.1, T + 4.4 + Math.sin(ph * 2) * 0.4 - P.hairUp, 0.55, acc);
     }
+    armorClasp(lx + D - 0.9, T + 3.8);
+
     // ---- neck and head
     b.cyl(lx - 0.6, T - 1.6, 2, 2, skin);
     if (dress.girl && L.head !== 'hood') {
