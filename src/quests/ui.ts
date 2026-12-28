@@ -30,6 +30,8 @@ export interface QuestHost {
   panel(): string;
   close(): void;
   toast(n: QuestNotice): void;
+  /** The same for news from the world, which waits behind an open panel. */
+  worldToast(n: QuestNotice): void;
   sfx(name: Sfx): void;
   save(): void;
   /** Warp (free fast travel) to a discovered town; returns true if it started, else toasts why. */

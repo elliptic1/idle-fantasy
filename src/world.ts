@@ -442,7 +442,7 @@ export interface Ambience {
   foeSize: number;
 }
 
-export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss'; /** Tap to dismiss. */ tap?: boolean }
+export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss'; /** Tap to dismiss. */ tap?: boolean; /** From the world, not a panel's button: waits behind an open panel (notices.ts). */ world?: boolean }
 /** Why the autopilot walks toward a point (routing: what to do when there is no way there). */
 type Purpose = 'dest' | 'wander' | 'goal' | 'free' | 'route';
 export interface Signals {

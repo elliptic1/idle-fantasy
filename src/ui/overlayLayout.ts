@@ -4,9 +4,9 @@
 //  - a toast / banner never overlaps another blocker (a panel, the tab bar, the hint, the HUD, a
 //    button floating in the world): it goes in the free vertical band the blockers leave;
 //  - bottom-hugging by default (just above the tab bar, or just above an open panel);
-//  - when an open panel leaves no band that is tall enough, the host shrinks that panel from its
-//    top edge by exactly the missing height (sheetReserve), so the panel's bottom buttons stay
-//    where they were and nothing is covered.
+//  - an open panel never moves or resizes for a message (Todd 2026-12-27): news from the world waits
+//    behind it (coversWorldToasts), and a reply to the panel's own buttons that has no free band goes
+//    over the dimmed top bar (placeOverPanel).
 
 export interface Rect { left: number; top: number; right: number; bottom: number }
 
@@ -87,32 +87,6 @@ export function placeCard(i: { lo: number; hi: number; blockers: readonly Rect[]
   return best;
 }
 
-/**
- * How much an open panel (bottom anchored, its top edge free to move down) must shrink so a banner
- * of height h fits between the HUD and the panel. sheetTop is where the panel's top edge would be
- * without shrinking; hudBottom is the HUD's lower edge. The panel's CSS keeps its top edge cssGap
- * below the HUD, and shrinking by r moves that limit down by r.
- */
-export function sheetReserve(hudBottom: number, sheetTop: number, h: number, gap = 4, cssGap = 8): number {
-  const needed = hudBottom + h + 2 * gap;
-  return sheetTop >= needed ? 0 : needed - (hudBottom + cssGap);
-}
-
-/**
- * How tall an open panel would be with no toast above it (the input to sheetReserve), from what can
- * be measured while it is open: its height now, its content's visible and full heights, and the cap
- * it is held to now (CSS max-height, already lowered by any reserve). A panel that stretches to fill
- * its window (the Heroes panel: the hero's picture takes the spare room) has no overflow to measure,
- * so its height only ever says how tall it is allowed to be: shrinking it for a toast would read as
- * "short panel, no toast room needed", the reserve would go, it would grow back, and so on, flashing
- * bigger and smaller for as long as the toast stayed (Todd 2026-12-27). A panel at its cap is taken
- * to want the whole window (fullCap), which holds the reserve steady.
- */
-export function sheetNaturalHeight(m: { height: number; clientH: number; scrollH: number; cap: number; fullCap: number }): number {
-  const natural = m.height - m.clientH + m.scrollH;
-  return m.height >= m.cap - 1 ? Math.max(natural, m.fullCap) : natural;
-}
-
 /** The kinds of screen takeover; which of them hold a message back or let it through. */
 export type Surface = 'world' | 'sheet' | 'hero' | 'map-full' | 'modal' | 'blocking';
 
@@ -124,6 +98,10 @@ export function surfaceOf(f: { blocking?: boolean; modal?: boolean; away?: boole
 
 /** Toasts wait (their clocks stop) behind a full takeover: the title, a cutscene, a modal window. */
 export const holdsToasts = (s: Surface) => s === 'blocking' || s === 'modal';
+/** Panels lie on top of the world's own toasts, which wait until the panel closes (NoticeQueue.cover). */
+export const coversWorldToasts = (s: Surface) => s === 'sheet' || s === 'hero';
+/** The top of a panel's reply when no band is free: just above the panel, but never above `min` (the safe area). */
+export const placeOverPanel = (panelTop: number, h: number, min: number, gap = 4) => Math.max(min, panelTop - gap - h);
 /** Big pop-ups (item cards, monster banners) wait behind every panel, not only takeovers. */
 export const holdsPopups = (s: Surface) => s !== 'world';
 

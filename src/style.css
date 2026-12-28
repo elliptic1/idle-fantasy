@@ -216,13 +216,16 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   background: var(--icon-more) center / 100% 100% no-repeat; image-rendering: pixelated;
 }
 @media (prefers-reduced-motion: reduce) { .notice, .hint { animation: none; } }
+/* A panel's own reply sits on the top bar above a tall panel (overlayHost.ts): two tight lines fit there. */
+#game[data-ov="sheet"] .notice { padding-block: 0; }
+#game[data-ov="sheet"] .notice strong, #game[data-ov="sheet"] .notice small { line-height: 1.05; }
+#game[data-ov="sheet"] .notice canvas { width: calc(18 * var(--px)); height: calc(18 * var(--px)); }
 /* The banner sinking back into the tab bar when its time is up (main.ts tickNotices). */
 .notice.leaving { animation: notice-sink .2s steps(4) forwards; pointer-events: none; }
 @keyframes notice-sink { to { transform: translateY(100%); } }
 
 /* ---- the overlay host (src/ui/overlayHost.ts, Todd 2026-12-12: messages must never cover anything) ----
-   It sets .notice-dock's bottom, #loot-card's and .bst-banner's top, and --toast-reserve (how far an
-   open panel gives way at its top edge). Held = behind a takeover or a panel: out of sight, clock stopped. */
+   It sets .notice-dock's bottom, #loot-card's and .bst-banner's top. Held = behind a takeover or a panel: out of sight, clock stopped. */
 [data-held="1"] { visibility: hidden !important; pointer-events: none !important; }
 /* The steering hint is only decoration: it makes way while a toast rises out of the tab bar. */
 #game:has(#notice:not([hidden])) .steer { visibility: hidden; }
@@ -358,7 +361,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game[data-panel="shop"] .scrim { background: #160c22ee; }
 #sheet {
   position: absolute; z-index: 6; inset: auto 0 var(--nav-h, 96px); margin: 0 auto;
-  width: calc(100% - 2 * var(--pad)); max-width: min(92vw, 600px); min-width: 0; max-height: calc(100% - var(--nav-h, 96px) - var(--top-h, 80px) - var(--toast-reserve, 0px));   /* a toast above the panel (overlayHost.ts) */
+  width: calc(100% - 2 * var(--pad)); max-width: min(92vw, 600px); min-width: 0; max-height: calc(100% - var(--nav-h, 96px) - var(--top-h, 80px));
   padding: 0; overflow: hidden; color: var(--text);
 }
 #sheet[open] { display: flex; flex-direction: column; }

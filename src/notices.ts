@@ -4,7 +4,7 @@
 // notice is never stacked or repeated within a few seconds, however often its event fires.
 // Pure: no DOM (main.ts draws it).
 
-export interface NoticeLike { title: string; detail: string; tone?: string; gear?: number; tap?: boolean }
+export interface NoticeLike { title: string; detail: string; tone?: string; gear?: number; tap?: boolean; /** Comes from the world (a discovery, a level-up), not from a tap in a panel: waits behind an open panel. */ world?: boolean }
 
 export const NOTICE_MS = 2500;
 export const NOTICE_LONG_MS = 3000;   // Todd 2026-12-12: notices retract after about 2.5-3 s
@@ -25,10 +25,14 @@ export class NoticeQueue<N extends NoticeLike = NoticeLike> {
   private frozenAt: number | null = null;
   readonly queue: N[] = [];
   private recent = new Map<string, number>();
+  /** World notices waiting behind an open panel (the newest QUEUE_MAX). */
+  private behind: N[] = [];
+  private covered = false;
 
   /** Offer a notice. Returns it when it should be drawn now; null when it waits or is a repeat. */
   push(n: N, now: number): N | null {
     const k = keyOf(n);
+    if (this.covered && n.world) { this.park(n); return null; }
     if (this.current && keyOf(this.current) === k) return null;
     if (this.queue.some(q => keyOf(q) === k)) return null;
     const last = this.recent.get(k);
@@ -39,6 +43,30 @@ export class NoticeQueue<N extends NoticeLike = NoticeLike> {
       return null;
     }
     return this.show(n, now);
+  }
+
+  private park(n: N) {
+    if (this.behind.some(q => keyOf(q) === keyOf(n))) return;
+    if (this.behind.length >= QUEUE_MAX) this.behind.shift();
+    this.behind.push(n);
+  }
+
+  /**
+   * A panel opened over the world (on) or closed again. World notices wait behind it and show once it
+   * closes; replies to the panel's own buttons still show. Returns true when the notice on screen was a
+   * world one and must be hidden now (it comes back later only if it had barely been seen).
+   */
+  cover(on: boolean, now: number): boolean {
+    if (on === this.covered) return false;
+    this.covered = on;
+    if (!on) { this.queue.push(...this.behind.splice(0)); this.queue.splice(0, this.queue.length - QUEUE_MAX); return false; }
+    const cur = this.current?.world ? this.current : null;
+    if (cur) {
+      if (now - this.shownAt < NOTICE_MIN_MS) this.park(cur);
+      this.current = null;
+    }
+    for (const q of this.queue.splice(0)) if (q.world) this.park(q); else this.queue.push(q);
+    return !!cur;
   }
 
   private show(n: N, now: number) {

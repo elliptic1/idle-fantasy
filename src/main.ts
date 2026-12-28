@@ -98,7 +98,7 @@ import { campById, campsOf, fallbackCamp, isCampId, isFieldCampId } from './bigw
 import { fieldCampsNear } from './bigworld/field-camps';
 import { NoticeQueue } from './notices';
 import { installOverlayHost } from './ui/overlayHost';
-import { canvasToScreen, type Rect } from './ui/overlayLayout';
+import { canvasToScreen, coversWorldToasts, type Rect } from './ui/overlayLayout';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
@@ -324,6 +324,8 @@ function showNotice(n: Notice) {
   const shown = notices.push(n, performance.now());
   if (shown) drawNotice(shown);
 }
+/** A message from the world: an open panel stays on top of it, and it shows once the panel closes (Todd 2026-12-27). */
+const showWorldNotice = (n: Notice) => showNotice({ ...n, world: true });
 function drawNotice(n: Notice) {
   const copy = node('div');
   copy.append(node('strong', '', n.title));
@@ -332,10 +334,12 @@ function drawNotice(n: Notice) {
   for (const line of n.detail.split('\n')) copy.append(node('small', '', line));
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
   notice.className = `notice px-panel ${n.tone ?? ''}${n.tap ? ' tap' : ''}`;
+  notice.dataset.world = n.world ? '1' : '';
   notice.hidden = false;
   notice.style.animation = 'none'; void notice.offsetWidth; notice.style.animation = '';   // restart the slide for a replacement
 }
 function tickNotices(now = performance.now(), tapped = false) {
+  if (notices.cover(coversWorldToasts(overlay.state().surface), now)) notice.hidden = true;
   if (!tapped && overlay.state().toastsHeld) { notices.freeze(now); return; }   // hidden behind a takeover: wait
   const r = tapped ? notices.dismiss(now) : notices.tick(now);
   if (r === 'hide') retractNotice();
@@ -416,7 +420,7 @@ setInterval(() => tickNotices(), 250);
 
 const hudGold = new HeldCounter();
 const world = new World(canvas, game, {
-  toast: showNotice,
+  toast: showWorldNotice,
   anchor: kind => {
     // Where a chest prize flies: the Heroes tab or the gold counter, in canvas pixels.
     const el = byId(kind === 'gear' ? 'heroes' : 'gold');
@@ -551,6 +555,7 @@ quests = installQuests({
     panel: () => panel,
     close: () => sheet.close(),
     toast: showNotice,
+    worldToast: showWorldNotice,
     sfx,
     save: () => { save(); },
     travel: id => warpTo(id),
@@ -560,7 +565,7 @@ quests = installQuests({
 catchUpDungeonOnStart();
 // [t416u] Bestiary: the New monster! banner, page / book gems, and the screen (opened from the Map).
 const bestiaryUi = installBestiary({
-  game, events: world.events, root, toast: showNotice, sfx, save: () => { save(); },
+  game, events: world.events, root, toast: showWorldNotice, sfx, save: () => { save(); },
   open: (name, title) => { showSheet(name, title); return content; },
   known: id => world.explorer.known(id),
 });
@@ -725,7 +730,7 @@ function refreshHud() {
   const fresh = refreshUnlocks(game);
   if (fresh.length) {
     const many = fresh.length > 1, spent = jobsState(game).attuned - spentBefore;
-    showNotice({
+    showWorldNotice({
       title: `New job${many ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`,
       detail: `${spent ? `${shardText(spent)} spent. ` : ''}Heroes can take ${many ? 'them' : 'it'} on the Heroes screen in a town.`,
       tone: 'level',

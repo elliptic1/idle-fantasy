@@ -2,8 +2,9 @@
 // nothing (Todd 2026-12-12: "these pop-up messages are always covering up something"). It measures
 // the live DOM (HUD, tab bar, hint, the open panel, buttons floating in the world, other pop-ups)
 // and the Android safe-area insets, then asks overlayLayout.ts for a free spot for:
-//   - the toast bar (#notice in .notice-dock): just above the tab bar, or just above an open panel;
-//     a panel too tall to leave room shrinks from its top edge so its bottom buttons stay put;
+//   - the toast bar (#notice in .notice-dock): just above the tab bar. An open panel never moves for it
+//     (Todd 2026-12-27): news from the world waits behind the panel until it closes, and replies to the
+//     panel's own buttons go just above it, over the dimmed top bar when the panel is tall;
 //   - the item reveal card (#loot-card): the free band nearest its usual place;
 //   - the monster banner (.bst-banner): the first free band under the HUD.
 // Behind a takeover (title, cutscene, modal window) toasts wait: they are hidden and the queue's
@@ -11,7 +12,7 @@
 // behind every panel too. Elements can opt in as obstacles with data-overlay="avoid"; things painted
 // on the world canvas (the interior action bar and its Leave button) are reported by their owner
 // through setCanvasBlockers, in screen px.
-import { type Rect, type Surface, holdsPopups, holdsToasts, intersects, placeBand, placeCard, rectH, sheetNaturalHeight, sheetReserve, surfaceOf } from './overlayLayout';
+import { type Rect, type Surface, coversWorldToasts, holdsPopups, holdsToasts, intersects, placeBand, placeCard, placeOverPanel, surfaceOf } from './overlayLayout';
 
 export interface OverlayState { surface: Surface; toastsHeld: boolean; popupsHeld: boolean }
 export interface OverlayHost {
@@ -81,7 +82,6 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
   probe.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:var(--sa-top,0px) var(--sa-right,0px) var(--sa-bottom,0px) var(--sa-left,0px)';
   root.append(probe);
 
-  let reserve = 0;
   let last: OverlayState = { surface: 'world', toastsHeld: false, popupsHeld: false };
   let known: { name: string; rect: Rect }[] = [];
   let busy = false;
@@ -107,7 +107,6 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
   function setHeld(el: HTMLElement, held: boolean) {
     if (held) { if (el.dataset.held !== '1') el.dataset.held = '1'; } else if (el.dataset.held) delete el.dataset.held;
   }
-  const setProp = (name: string, value: string) => { if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value); };
 
   function update() {
     if (busy) return;
@@ -142,8 +141,7 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
 
       // ---- the toast bar ------------------------------------------------------------------
       const toastOn = !notice.hidden;
-      let toastHeld = toastOn && holdsToasts(surface);
-      let wantReserve = 0;
+      let toastHeld = toastOn && (holdsToasts(surface) || (notice.dataset.world === '1' && coversWorldToasts(surface)));
       const lo = Math.max(frame.top + safe.top, (surface === 'sheet' ? mast?.bottom : surface === 'hero' ? 0 : hud?.bottom) ?? frame.top + safe.top);
       const hi = frame.bottom - safe.bottom;
       const toastBlockers: { name: string; rect: Rect }[] = [];
@@ -156,30 +154,6 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       // Every window and backdrop on the page is an obstacle, whatever kind of surface it is.
       for (const w of windows()) if (w.el !== sheet || surface !== 'map-full') toastBlockers.push({ name: 'window', rect: w.rect });
       if (cardRect) toastBlockers.push({ name: 'loot-card', rect: cardRect });
-      if (toastOn && !toastHeld) {
-        const h = Math.ceil(notice.getBoundingClientRect().height) || 56;
-        if (surface === 'sheet' && mast) {
-          // The panel is bottom anchored; its top edge gives way when no band above it is tall enough.
-          const sb = sheet.getBoundingClientRect();
-          const maxH0 = frame.bottom - frame.top - px(root.style.getPropertyValue('--nav-h') || '96') - px(root.style.getPropertyValue('--top-h') || '80');
-          const cap = px(getComputedStyle(sheet).maxHeight) || maxH0 - reserve;
-          const natural = sheetNaturalHeight({ height: sheet.offsetHeight, clientH: content.clientHeight, scrollH: content.scrollHeight, cap, fullCap: maxH0 });
-          const naturalTop = sb.bottom - Math.min(natural, maxH0);
-          wantReserve = Math.round(sheetReserve(mast.bottom, naturalTop, h));
-        }
-        const prev = reserve;
-        if (wantReserve !== prev) {
-          reserve = wantReserve;
-          setProp('--toast-reserve', reserve + 'px');
-          // The panel's bottom rows stay where they were: only its top rows scroll out of view.
-          if (content.scrollHeight > content.clientHeight) content.scrollTop += reserve - prev;
-        }
-      } else if (reserve) {
-        const prev = reserve;
-        reserve = 0;
-        setProp('--toast-reserve', '0px');
-        if (content.scrollHeight > content.clientHeight) content.scrollTop -= prev;
-      }
       if (surface === 'sheet') {
         const r = visibleRect(sheet);
         if (r) toastBlockers.push({ name: surface, rect: r });
@@ -187,8 +161,10 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       if (toastOn && !toastHeld) {
         const h = Math.ceil(notice.getBoundingClientRect().height) || 56;
         const placed = placeBand({ lo, hi, blockers: toastBlockers.map(b => b.rect), h, gap: 4, hug: 'bottom' });
-        if (placed.top === null) toastHeld = true;   // nothing free (a full-screen view): wait for it to close
-        else dock.style.bottom = (frame.bottom - (placed.top + h)) + 'px';
+        const panelRect = surface === 'sheet' ? visibleRect(sheet) : null;
+        const top = placed.top ?? (panelRect ? placeOverPanel(panelRect.top, h, frame.top + safe.top) : null);
+        if (top === null) toastHeld = true;   // nothing free (a full-screen view): wait for it to close
+        else dock.style.bottom = (frame.bottom - (top + h)) + 'px';
       }
       setHeld(dock, toastHeld);
       const toastRect = toastOn && !toastHeld ? visibleRect(dock) : null;

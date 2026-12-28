@@ -109,8 +109,9 @@ After **every** dev (debug) build, agents must run:
 
 Toasts (`#notice`), item cards (`#loot-card`), monster banners (`.bst-banner`) and modal windows
 (`PixelModal`) are placed by `src/ui/overlayHost.ts` (geometry in `src/ui/overlayLayout.ts`): it measures
-the HUD, tab bar, hint, open panel and floating buttons and puts a message in the free band, above an open
-panel (a panel too tall shrinks from its top edge via `--toast-reserve`), behind nothing. Takeovers (title,
+the HUD, tab bar, hint, open panel and floating buttons and puts a message in the free band. An open panel
+never moves or resizes for a message (Todd 2026-12-27): news from the world (`showWorldNotice`) waits behind it
+and shows once it closes; replies to a panel's own buttons (`showNotice`) go just above it, over the dimmed top bar. Takeovers (title,
 cutscene, modal window) hold toasts (their clock stops: `NoticeQueue.freeze`); any panel holds item cards
 and banners; modal windows queue. Do not position a new pop-up with a fixed `top`/`bottom`: add it to the
 host, or mark a floating control `data-overlay="avoid"` so messages keep off it. Check with

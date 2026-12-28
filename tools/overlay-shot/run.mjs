@@ -45,6 +45,8 @@ const AUDIT = () => {
     const b = e.getBoundingClientRect();
     const pts = [[.5, .5], [.15, .5], [.85, .5], [.5, .15], [.5, .85]];
     const exposed = pts.some(([x, y]) => { const px = b.left + b.width * x, py = b.top + b.height * y; if (px < 0 || py < 0 || px > innerWidth || py > innerHeight) return false; const t = document.elementFromPoint(px, py); return !!t && (e.contains(t) || t.contains(e)); });
+    // A reply to a tall panel's own button may sit on the dimmed top bar for its few seconds (Todd 2026-12-27: the panel never shrinks).
+    if (document.getElementById('sheet').open && e.closest('.masthead')) continue;
     if (exposed) protectedEls.push([e.id ? '#' + e.id : e.className ? '.' + String(e.className).split(' ')[0] : e.tagName.toLowerCase(), e.textContent.trim().slice(0, 18), rect(e)]);
   }
   for (const [e, v] of saved) e.style.visibility = v;
@@ -89,7 +91,7 @@ async function boot(opts = {}) {
 
 const toast = (title, detail, tone) => ({ title, detail, tone });
 const claim = toast('Hushwater Hollow claimed!', '+1 XP · +82 gold · gear salvaged for 4 gold', 'loot');
-const levelUp = { title: 'Level up!', detail: ['Mira Lv 7', 'New ability: Shield Bash (Mira)', 'New spell: Spark (Mira)'].join(String.fromCharCode(10)), tone: 'level' };
+const levelUp = { title: 'Level up!', detail: ['Mira Lv 7', 'New ability: Shield Bash (Mira)', 'New spell: Spark (Mira)'].join(String.fromCharCode(10)), tone: 'level', world: true };   // news from the world: waits behind any panel
 const fire = (page, n) => page.evaluate(n => window.__idle.showNotice(n), n);
 const tab = (page, id) => page.click('#' + id);
 const settle = (page, ms = 520) => page.waitForTimeout(ms);
@@ -99,6 +101,8 @@ const WANT = {
   '12-modal-queue-and-toast': { want: [], forbid: ['toast'] },
   '10-item-card-held-behind-panel': { want: [], forbid: ['item-card'] },
   '11-update-pill-card-toast': { want: ['toast', 'item-card'] },
+  '05-heroes-levelup-toast': { want: [], forbid: ['toast'] },
+  '21-small-phone-heroes-levelup': { want: [], forbid: ['toast'] },
   '14-hero-view-levelup': { want: [], forbid: ['toast'] },
   '23-away-window-quest-complete': { want: [], forbid: ['toast'] },
   '24-away-window-cold-start-quest-complete': { want: [], forbid: ['toast'] },
@@ -123,10 +127,10 @@ const SCENES = [
     await settle(page, 400);
     return async (p, shot) => { await shot('04b-quests-second-toast', 1500); await shot('04c-quests-third-toast', 1400); };
   }],
-  ['05-heroes-levelup-toast', async page => { await tab(page, 'heroes'); await settle(page, 400); await fire(page, levelUp); }],
+  ['05-heroes-levelup-toast', async page => { await tab(page, 'heroes'); await settle(page, 400); await fire(page, levelUp); return async (p, shot) => { await p.click('#close-sheet'); await shot('05b-panel-closed-levelup-toast-shows', 700, ['toast']); }; }],
   ['06-gear-claim-toast', async page => { await tab(page, 'heroes'); await settle(page, 400); await fire(page, claim); }],
   ['07-settings-toast', async page => { await page.click('#settings'); await settle(page, 400); await fire(page, claim); }],
-  ['08-shop-toast', async page => { await page.click('#shop'); await settle(page, 400); await fire(page, levelUp); }],
+  ['08-shop-toast', async page => { await page.click('#shop'); await settle(page, 400); await fire(page, claim); }],
   ['09-world-item-card-and-toast', async page => {
     await page.evaluate(() => window.__idle.showCard({ kind: 'item', slot: 0, tier: 2, name: 'Mooncleaver', rarity: 'Rare', color: '#6ab4ff', line: 'Sword · +14 attack', blurb: 'It hums in the dark.', upgrade: true }));
     await fire(page, claim);
@@ -156,8 +160,8 @@ const SCENES = [
     await tab(page, 'heroes'); await settle(page, 500);
     await page.click('.hero-card');
     await settle(page, 700); await fire(page, levelUp);
-    // The hero screen fills the window: the level-up toast waits and shows once it is closed.
-    return async (p, shot) => { await p.keyboard.press('Escape'); await shot('14b-hero-view-closed-levelup-toast-shows', 800, ['toast']); };
+    // The level-up toast waits behind the hero screen and the Heroes panel, and shows once both are closed.
+    return async (p, shot) => { await p.keyboard.press('Escape'); await shot('14b-hero-view-closed-panel-still-open', 800, [], ['toast']); await p.click('#close-sheet'); await shot('14c-panel-closed-levelup-toast-shows', 700, ['toast']); };
   }],
   ['23-away-window-quest-complete', async page => {
     await page.evaluate(() => { const g = window.__idle.game; g.pending = { seconds: 120, effective: 120, xp: 0, gold: 0, kills: 36, loot: [], level: 13, capped: false, chests: 0 }; window.__idle.showAway(); });
@@ -248,17 +252,16 @@ async function negativeControl() {
   } finally { await ctx.close(); }
 }
 
-// A toast over a panel must not make the panel flash bigger and smaller (Todd 2026-12-27: after a gear
-// upgrade the Heroes panel grew and shrank over and over). Its top edge is sampled every frame for 2 s.
+// A message must never move or resize an open panel (Todd 2026-12-27). News from the world waits behind it;
+// a reply to its own button shows above it. Its top edge is sampled every frame from before the messages.
 async function panelsHoldStill() {
   for (const [id, name] of [['heroes', 'heroes'], ['quests-tab', 'quests']]) {
     const { page, ctx } = await boot({});
     try {
       await tab(page, id); await settle(page, 500);
-      await fire(page, toast('Upgraded!', 'Drakecall of the Quiet Wood is now Lv 42', 'loot'));
-      await settle(page, 400);
-      const tops = await page.evaluate(() => new Promise(res => { const s = document.getElementById('sheet'); const out = []; const t0 = performance.now(); const f = () => { out.push(Math.round(s.getBoundingClientRect().top)); if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(out); }; f(); }));
+      const tops = await page.evaluate(() => new Promise(res => { const s = document.getElementById('sheet'); const out = []; const t0 = performance.now(); window.__idle.showNotice({ title: 'Discovered The Giant\'s Chair', detail: 'Landmark', tone: 'region', world: true }); setTimeout(() => { out.push(document.getElementById('notice').hidden ? out[0] : -1); window.__idle.showNotice({ title: 'Upgraded!', detail: 'Drakecall of the Quiet Wood is now Lv 42', tone: 'loot' }); }, 700); const f = () => { out.push(Math.round(s.getBoundingClientRect().top)); if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(out); }; f(); }));
       const moves = tops.filter((v, i) => i && v !== tops[i - 1]).length;
+      if (!checkOnly) await page.screenshot({ path: `${out}/30-${name}-panel-reply.png` });
       if (moves) { failures.push(`30-${name}-panel-steady-under-toast: panel top moved ${moves} times in 2 s (${[...new Set(tops)].join(', ')})`); console.log('FAIL', `30-${name}-panel-steady-under-toast`); }
       else console.log('ok  ', `30-${name}-panel-steady-under-toast`);
     } finally { await ctx.close(); }
@@ -267,7 +270,7 @@ async function panelsHoldStill() {
 
 try {
   const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
-  if (!only) await negativeControl();
+  if (!only || only.test('negative-control')) await negativeControl();
   if (!only || only.test('30-panel-steady')) await panelsHoldStill();
 for (const [name, fn] of SCENES) if (!only || only.test(name)) await runScene(name, {}, fn);
   for (const [name, opts, fn] of EXTRA) if (!only || only.test(name)) await runScene(name, opts, fn);

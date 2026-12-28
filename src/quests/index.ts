@@ -14,12 +14,12 @@ export { questFlags, hasQuestFlag, hasCompletedQuest } from './flags';
 export type { QuestHost } from './ui';
 
 export function installQuests(opts: { game: Game; world: WorldLike; host: QuestHost }) {
-  const system = new QuestSystem(opts.game, worldAdapter(opts.world), { notify: n => opts.host.toast(n) });
+  const system = new QuestSystem(opts.game, worldAdapter(opts.world), { notify: n => opts.host.worldToast(n) });
   system.start();
   const ui = mountQuestUi(system, opts.host);
   // The town quest board and townsfolk speak for the quest log (no main.ts change needed).
   if (opts.world.interiorHooks) {
-    installQuestTalk(opts.world.interiorHooks, system, n => opts.host.toast(n));
+    installQuestTalk(opts.world.interiorHooks, system, n => opts.host.worldToast(n));
     installQuestVisits(opts.world.interiorHooks, system);
   }
   let last = 0;
