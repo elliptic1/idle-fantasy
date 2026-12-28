@@ -3690,10 +3690,11 @@ export class World {
   private shardTaken(q: { kind: string; id: string }) { return q.kind === 'shard' && (this.explorer.known(q.id) || !!this.explorer.found[q.id]); }
 
   private checkPlaces() {
+    // Passing over a place in the airship is not being there: places are found on foot or by ship (Todd 2026-12-27).
+    if (this.flight) return;
     const now = Date.now();
     for (const q of this.walkChart.pois) {
       if (this.shardTaken(q)) continue;
-      if (this.flight && this.game.world!.dest?.stop && this.seeking(q.id)) continue;   // about to land by it: it is found on foot, not from the air
       const l = this.local(q.p);
       // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
       const foot = this.footOf(q);

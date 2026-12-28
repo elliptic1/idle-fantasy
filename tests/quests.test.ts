@@ -898,3 +898,21 @@ test('outlevelled quests disappear: board offers, taken board quests and side of
   world.levelAt = () => 7;     // lands that suit the party: side quests are back
   assert.ok(sys.sideOffers().length > 0);
 });
+
+test('flying over a quest\'s place does not reach it: the step waits for the party on the ground (Todd 2026-12-27)', () => {
+  const f = setup();
+  const at = P(0, 1, 0);
+  for (const kind of ['landmark', 'reach'] as const) {
+    const q = makeQuest(`air:${kind}`, 'side', 'side', 'Air', '', 1, [{ kind, count: 1, targetId: `air-${kind}`, p: at, label: 'Go there' }], { xpMin: 1, goldMin: 1 });
+    q.state = 'active';
+    f.sys.st.quests.push(q);
+  }
+  const done = () => f.sys.st.quests.filter(q => q.id.startsWith('air:') && q.state === 'active').length;
+  f.game.world = { p: at, f: P(1, 0, 0), flight: { to: at, name: 'Far' } } as E.Game['world'];
+  f.world.at = at;
+  f.sys.tick();
+  assert.equal(done(), 2, 'both still open in the air');
+  f.game.world!.flight = undefined;
+  f.sys.tick();
+  assert.equal(done(), 0, 'both reached on the ground');
+});

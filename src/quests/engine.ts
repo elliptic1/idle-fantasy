@@ -1197,6 +1197,7 @@ export class QuestSystem {
   private proximity(pos: V3, offline = false) {
     const now = this.clock(), dt = Math.max(0, Math.min(1, (now - this.lastProx) / 1000));
     this.lastProx = now;
+    if (this.game.world?.flight) return;   // over it in the airship is not at it (as world.ts checkPlaces)
     for (const q of [...this.st.quests]) {
       const o = current(q);
       if (q.state !== 'active' || !o?.targetId || !o.p) continue;
