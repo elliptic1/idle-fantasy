@@ -422,9 +422,9 @@ const roundLum = (cx: number, hw: number, y0: number, h: number) => (x: number, 
 const BOOT = rampHex('#24161e', '#43282a', '#65402e', '#8c6040');
 const DARK = rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68');
 const WRAP = rampHex('#7c7468', '#c8bca4', '#ece2cc', '#fffaf0');
-/** Eyes (docs/art-style.md): solid dark ovals, one colour, no whites. */
+/** Dark eye ink, violet iris, cheek blush and smile. */
 export const EYE_HEX = '#221830';
-const EYE = rampHex(EYE_HEX, EYE_HEX, EYE_HEX, EYE_HEX);
+const FACE = rampHex(EYE_HEX, '#785086', '#f58379', '#672e3a');
 
 // ---------------------------------------------------------------- builder
 
@@ -471,7 +471,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const white = b.mat(WHITE);
   const wrap = b.mat(WRAP);
   const crimson = b.mat(CRIMSON);
-  const eye = b.mat(EYE);
+  const features = b.mat(FACE);
   /** The job's cut; the girls' is long in every job (the Warrior's spikes stay on top of it). */
   const cut: Hair = HAIR[realJob] ?? 'short', hairKind: Hair = dress.girl && cut !== 'spiky' ? 'long' : cut;
   const capeMat = job === 0 || O.robeCape ? (O.robeCape ? deep : main) : acc;
@@ -1066,25 +1066,44 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   // ================================================================ GB-135 front and side views
 
-  /** Eyes and mouth (docs/art-style.md faces): 2 x 3 dark ovals (the same size on the body at 3x and up), a 2 px mouth 3 px below. */
+  /** Work in screen pixels so a turn only narrows the far eye, keeping the glints crisp. */
   function face(cx: number, ey: number, gap: number, mouth = true, one = false) {
-    const ew = (k >= 3 ? k : 2) / k, eh = P.blink ? 1 / k : (k >= 3 ? Math.round(k * 4 / 3) : 3) / k, z0 = b.z;
-    // 3/4 front: the face sits forward on the turned head; the far eye (screen-right) foreshortens
-    b.z = turned ? ZF : z0;
-    const wOf = (s: number) => (turned && s > 0 ? Math.max(1 / k, ew - 1 / k) : ew) / b.yc;
-    if (one) b.rect(cx - ew / 2, ey - eh / 2, ew, eh, eye, 2);
-    else for (const s of [-1, 1]) b.rect(cx + s * gap / 2 - ew / 2, ey - eh / 2, wOf(s), eh, eye, 2);
-    if (dress.girl) {
-      // two ticks outside each eye, as in hero-front.ts; in profile, forward from the one eye
-      const w = px / b.yc, top = ey - eh / 2;
-      for (const s of one ? [1] : [-1, 1]) {
-        const x0 = one ? cx - ew / 2 : cx + s * gap / 2 - ew / 2;
-        const x = s < 0 ? x0 - w : x0 + (one ? ew : wOf(s));
-        b.rect(x, top - px, w, px, eye, 2);
-        b.rect(x, top + px, w, px, eye, 2);
+    const z0 = b.z;
+    if (turned) b.z = ZF;
+    const dx = px / b.yc;
+    const h = Math.max(3, Math.round(k * 1.5));
+    for (const side of one ? [1] : [-1, 1]) {
+      const far = turned && side > 0;
+      const w = far ? Math.max(2, k - 1) : Math.round(k * 1.25);
+      const left = cx + side * gap / 2 - w * dx / 2;
+      const top = ey - h * px / 2;
+      const ink = (x: number, y: number, width: number, height: number, tone = 1) =>
+        b.rect(left + x * dx, top + y * px, width * dx, height * px, features, tone);
+      if (P.blink) {
+        ink(0, Math.floor(h / 2), w, 1);
+      } else {
+        // Clip the four corners, then light the iris from the upper left.
+        const inset = w >= 4 ? 1 : 0;
+        ink(inset, 0, w - 2 * inset, h);
+        ink(0, 1, w, h - 2);
+        if (w >= 3 && h >= 4) {
+          if (h >= 5) ink(1, h - 2, w - 2, 1, 2);
+          const shine = w >= 5 ? 2 : 1;
+          b.rect(left + dx, top + px, shine * dx, shine * px, white, 4);
+        }
+      }
+      if (dress.girl) ink(side < 0 ? -1 : w, P.blink ? Math.floor(h / 2) - 1 : 1, 1, 1);
+      if (mouth && !far) {
+        const blush = Math.max(2, k);
+        ink(one || side < 0 ? -1 : w - blush + 1, h, blush, k >= 4 ? 2 : 1, 3);
       }
     }
-    if (mouth) b.rect(cx - (one ? 0.5 / k : 1 / k), ey + eh / 2 + 2 / k, (one ? 1 : 2) / k / b.yc, 1 / k, skin, 1);
+    if (mouth) {
+      const y = ey + px * Math.floor(h / 2);
+      const width = one ? 1 : 2;
+      b.rect(cx - width * dx / 2, y + px, width * dx, px, features, 4);
+      if (!one && k >= 3) for (const side of [-1, 1]) b.rect(cx + (side * 1.5 - 0.5) * dx, y, dx, px, features, 4);
+    }
     b.z = z0;
   }
 
@@ -1162,7 +1181,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   function helmFront(hx: number, hy: number, m: number) {
     b.ell(hx, hy - 0.5, 4.5, 4.2, m);
     if (turned) b.z = 1.2;   // 3/4: the face opening and cheek guards turn with the face
-    b.ell(hx, hy + 1.2, 3.1, 2.9, skin, { bias: 0.1 });
+    b.ell(hx, hy + 1.2, 3.3, 2.9, skin, { bias: 0.24 });
     for (const s of [-1, 1]) b.poly([hx + s * 2.9, hy - 0.4, hx + s * 4.4, hy - 0.2, hx + s * 4.1, hy + 3.2, hx + s * 2.6, hy + 3.6], metal2, 0.45 - s * 0.1);
     b.z = 0;
     b.rect(hx - 4.3, hy - 1.1, 8.6, 1, look >= 1 ? trim : m, 2);
@@ -1176,7 +1195,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   function headFront(hx: number, hy: number) {
     const hk = hairKind;
     const sw = P.hair, up = P.hairUp;
-    const skull = () => b.ell(hx, hy + 0.2, 3.9, 3.9, skin, { bias: 0.08 });
+    const skull = () => b.ell(hx, hy + 0.35, 4.1, 3.85, skin, { bias: 0.24 });
     const eyes = () => face(hx, hy + 1.2, 2.8);
     if (dress.helm) {
       helmFront(hx, hy, metal);
@@ -1195,7 +1214,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         b.ell(hx, hy - 0.2, 4.7, 4.6, main);
         b.poly([hx - 1.6, hy - 3.6, hx + 1.6, hy - 3.6, hx - 0.4 + sw * 0.3, hy - 6.2 - up * 0.3], main, 0.5);
         if (turned) b.z = 1.2;
-        b.ell(hx, hy + 1, 3.1, 2.9, skin, { bias: 0.05 });
+        b.ell(hx, hy + 1, 3.4, 2.9, skin, { bias: 0.24 });
         b.line(hx - 2.6, hy - 1.1, hx + 2.6, hy - 1.1, deep, 2, px);   // the hood's shadow over the brow
         b.z = 0;
         eyes();

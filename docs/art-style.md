@@ -26,16 +26,13 @@ the splash sheet `public/title/splash-heroes.png`.
 
 ## Faces (the important part)
 
-- Eyes: two solid 2 x 3 dark ovals (`#221830`), 6 px apart, set just below the middle of the
-  head. No whites, no catchlights, no irises, no pupils looking sideways.
-- Blink: each eye becomes a 2 x 1 line on its bottom row.
-- Mouth: 2 px wide, 1 px tall, in the darkest skin tone, 3 px below the eyes. A scarf or mask can
-  hide it (Ninja, Blue Mage).
-- No nose, no eyebrows, no cheeks or blush. The fringe or the hat brim casts a 1 px shadow on
-  the forehead; the right cheek has a soft shadow band. That is all the face gets.
-- Eyelashes: Mira and Iona only, whatever their job (`Dress.girl`): two 1 px ticks outside each
-  eye, one above its top row and one beside its middle. Never a joined diagonal: it reads as an
-  angry brow. Shut, one tick below the outer end of the line.
+- In the Heroes panel and world, use rounded dark eyes (`#221830`) just below the middle of
+  the head. At portrait size each eye is 5 × 6 pixels with a white catchlight at the upper
+  left and violet along the lower edge. Drop the finer details at walking size.
+- A blink closes each eye to a line. Mira and Iona keep a tiny outer lash in every job.
+- Use warm, round cheeks with a spot of pink under each eye and a tiny upturned smile.
+  Keep the blush and smile hidden under masks.
+- The title splash uses the simpler 2 × 3 solid eyes and two-pixel mouth.
 - Otherwise faces are the same on every job. Hair, headgear and colour carry the character, not facial
   features.
 
@@ -92,7 +89,7 @@ townspeople through `src/townsfolk.ts` `drawTownsperson()` (the role marks: crow
   turn to the party while it talks to them.
 - Walk: the same 8-frame cycle as the back view in every direction; idle is the 4 breath frames,
   keeping the facing.
-- Front: the face per the rules above (2 x 3 eyes, 2 px mouth), hair as a cap with an uneven
+- Front: the face per the rules above, hair as a cap with an uneven
   fringe and side locks; helms are open-faced; the cape, long hair and plume hang behind the body.
 - Back: back of the head (hair, no face), back of the clothes, cape over it.
 - Side (facing right): one eye at the front of the head, ear mid-head, hair and tails trailing
