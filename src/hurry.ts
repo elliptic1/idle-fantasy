@@ -3,16 +3,19 @@ import { mountainLanding, rescueParty } from './bigworld/migrate';
 // spending its savings and the skip together still has room to grow at the next stop.
 import { danger, planet } from './bigworld/gen';
 import { angle, bearingTo, RADIUS, walk } from './bigworld/sphere';
-import { EXPLORE_GO } from './bigworld/exploremode';
+import { EXPLORE_GO, exploreDest } from './bigworld/exploremode';
 import { offlineWalk } from './bigworld/offline';
 import { airshipEta, etaSeconds, roadPace } from './bigworld/travel';
-import { travelRewards, awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
+import { travelRewards, awayCap, awayXp, chestGold, earnGold, earnXp, encounterLevel, partyPower, waitXp, xpToPlateau, partyLevel, type Game } from './economy';
 import { gemCount, hurryOptions, spendGems, type HurryOption } from './gems';
 
 /** At most one chest per rounded hour skipped, up to a day. */
 export const HURRY_CHESTS = 24;
 /** "Arrive now" walks up to this much longer than the ETA (the ETA is a terrain estimate). */
 const ARRIVE_SLACK = 1.5;
+
+/** How much further than its ETA a party may get in the same time. */
+const WALK_AHEAD = 1.25;
 
 export interface HurryQuote extends HurryOption {
   /** The journey this quote is for (a changed or finished journey voids it). */
@@ -43,14 +46,24 @@ function landingDanger(g: Game, secs: number, eta: number) {
 }
 
 /** Time and the departure plateau set the maximum. Reduce both currencies together until
- * spending the quote fits the destination. Repeated skips count all unspent rewards. */
+ * spending the quote fits the destination; the XP is never less than the same time away pays (waitXp). Repeated skips count all unspent rewards.
+ * An hour pays what an hour of real time away does (economy.awayXp, Todd 2026-12-28), and like it for the lands reached. */
 export function hurryRewards(g: Game, secs: number, eta = hurryEta(g)) {
   const chests = Math.max(1, Math.min(HURRY_CHESTS, Math.round(secs / 3600)));
-  const xp = Math.min(Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw),
+  const land = landingDanger(g, secs, eta);
+  const perSec = Math.max(awayXp(g), land === undefined ? 0 : awayXp(g, encounterLevel(land, partyPower(g))));
+  const xp = Math.min(Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * perSec),
     Math.floor(xpToPlateau(g)));
   const perChest = chestGold(g);
-  const reward = travelRewards(g, landingDanger(g, secs, eta), xp, chests, perChest);
-  return { xp: reward.xp, gold: reward.units * perChest, chests: reward.units };
+  const reward = travelRewards(g, land, xp, chests, perChest);
+  const paid = { xp: reward.xp, gold: reward.units * perChest, chests: reward.units };
+  if (land === undefined) return paid;
+  // Never less than walking there for free pays (a party its journey has little left to teach gets a trickle either way).
+  // The walk often gets further than the ETA says, so the lands a little further on count too when they are harder.
+  const far = Math.max(land, landingDanger(g, Math.min(eta, secs * WALK_AHEAD), eta) ?? land);
+  // Time away on a trip to explore has no limit from where it ends (economy.settleAbsence).
+  const goal = exploreDest(g.world?.dest?.id) ? undefined : landingDanger(g, eta, eta);
+  return { ...paid, xp: Math.max(paid.xp, waitXp(g, secs, far, goal)) };
 }
 
 /** The Hurry menu for the current journey, frozen (empty when there is none, or it is an hour or less). */
@@ -68,7 +81,7 @@ export function hurryConfirmText(q: HurryQuote, fmt: (n: number) => string, dh: 
       ? q.destId === EXPLORE_GO ? `The party arrives at ${q.dest} now, ${dh(q.eta)} early.`
         : `The party arrives just outside ${q.dest} now, ${dh(q.eta)} early, and walks in.`
       : `The party walks on ${dh(q.secs)} toward ${q.dest} (${dh(Math.max(0, q.eta - q.secs))} left after).`,
-    gain: !q.xp && !q.gold ? 'Travel only. No bonus XP or gold for this area.' : `On the way: +${fmt(q.xp)} XP and +${fmt(q.gold)} gold (${q.chests} chest${q.chests === 1 ? '' : 's'}).`,
+    gain: !q.xp && !q.gold ? 'Travel only. No bonus XP or gold for this area.' : `On the way: +${fmt(q.xp)} XP${q.gold ? ` and +${fmt(q.gold)} gold (${q.chests} chest${q.chests === 1 ? '' : 's'})` : ''}.`,
   };
 }
 

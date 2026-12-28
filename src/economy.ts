@@ -1117,6 +1117,11 @@ export const AWAY_FIGHT = 1.6;
 /** At most this much more: lands a party can hardly win in (flown to, say) pay no more for being far too strong. */
 export const AWAY_PACE_MAX = 3;
 export const awayPace = (kps: number) => Math.min(AWAY_PACE_MAX, Math.max(1, 1 / kps / (TRAVEL + AWAY_FIGHT + 0.6)));
+/** XP per second of time away at `level` before the level gap: idleRewards pays by it, and so do Hurry (hurry.ts) and packs (iap/packs.ts). */
+export function awayXp(g: Game, level = g.level) {
+  const r = rates(g, level);
+  return r.xpRaw * awayPace(r.kps);
+}
 
 /**
  * Rewards for `eff` seconds of full-rate idle play at the current encounter level. Renown (and so
@@ -1220,6 +1225,24 @@ function fitsTravelBudget(g: Game, target: TravelBudget, xp: number, gold: numbe
 export function travelRewards(g: Game, land: number | undefined, xp: number, units: number, unitGold: number) {
   if (land === undefined) return { xp, units };
   return fitRewards(g, travelBudget(land), xp, units, unitGold);
+}
+
+/**
+ * XP the party would get for simply being away `secs` on a walk that gets to lands of danger `land` on its way to a place
+ * of danger `goal`: settleAbsence's taper, level gap and limit (balanceAway: nothing past the destination's rating, or past
+ * the party's own when it is there already; no limit without a `goal`: on trips to explore), with no time lost. The least a
+ * paid skip of that time is worth (hurry.ts).
+ */
+export function waitXp(g: Game, secs: number, land: number, goal?: number) {
+  // At the better of the lands it leaves and the lands it gets to: the road between them is not all easy.
+  const at = { ...g, land, level: encounterLevel(land, partyPower(g)) };
+  const pay = Math.max(awayXp(g) * xpGap(g, g.level), awayXp(at) * xpGap(at, at.level));
+  const xp = Math.floor(Math.min(effectiveSeconds(secs), awayCap(g)) * pay);
+  if (goal === undefined) return xp;
+  const target = travelBudget(goal);
+  target.power = Math.max(target.power, levelOf(partyPower(g)));
+  target.heroes = Math.max(target.heroes, partyLevel(g));
+  return fitRewards(g, target, xp, 0, 0).xp;
 }
 
 function travelBudget(land: number): TravelBudget {

@@ -22,7 +22,7 @@ In the headless world (`tools/econ-sim.ts`) a party that plays without paying pi
 | --- | --- | --- |
 | Warp | 3 / 6 / 10 / 15 | Instant travel to a visited town, port or castle. The cost depends on the walking time saved at idle pace: under 1 day, 1–3 days, 3–10 days, more than 10 days. Walking there is always free. |
 | Gem travel | 3 to 50 | Instant travel to any place on the map, visited or not: `2 + 2.5 × √hours`. No XP or gold for the way (`src/gemtravel.ts`). |
-| Hurry | 12 to 300 | Skips time on a "Walk there" journey and pays the skipped time's idle XP and a chest an hour: `12 × hours^0.6` rounded down, so 1 h 12, 4 h 27, 1 day 80, 3 days 156, 8 days 281. |
+| Hurry | 12 to 300 | Skips time on a "Walk there" journey and pays at least the XP being away that long would (`waitXp`) and a chest an hour: `12 × hours^0.6` rounded down, so 1 h 12, 4 h 27, 1 day 80, 3 days 156, 8 days 281. |
 | Gem → gold | 25 / 80 | One hour or four hours of the gold the party earns while playing (`goldOffer` and `goldHour` in `iap/packs.ts`), 3.6 boss fights an hour. The amount is frozen when the sheet opens. |
 | Haste | 30 | 2× XP and gold for one hour of real time, both live and while away. Away time pays 2× only for the part of the absence the hour covers. Buying again adds an hour. |
 | Rally | 5 | After a wipe: while the heroes are falling, they get up where they are at full HP and are not sent back to camp. Right after they regroup, it heals them fully. |

@@ -170,7 +170,7 @@ test('Hurry quote: frozen offers with the exact XP and gold, and the confirm cop
   assert.equal(hurryRewards({ ...g, world: undefined }, 30 * 86400).chests, HURRY_CHESTS);
   // Early game (renown < 3) the XP is capped like time away, so gems never skip the opening.
   const fresh = E.newGame(0, 7);
-  assert.equal(hurryRewards(fresh, 86400).xp, Math.floor(E.awayCap(fresh) * E.rates(fresh).xp));
+  assert.equal(hurryRewards(fresh, 86400).xp, Math.floor(E.awayCap(fresh) * E.awayXp(fresh)));
   const c = hurryConfirmText(qs[1], E.format, etaDH);
   assert.equal(c.title, `Arrive now: ${qs[1].gems} Purple Gems`);
   assert.match(c.detail, new RegExp(`arrives just outside ${t.name}`));

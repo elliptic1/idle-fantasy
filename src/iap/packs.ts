@@ -21,10 +21,12 @@
 // bigger pack is never a worse deal per dollar than a smaller one, and a pack's gold is never less
 // than its price buys as Purple Gems (gems.ts GOLD_OFFERS).
 import {
-  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
+  ACTIVE_BONUS, awayCap, awayXp, bossGold, chestGold, format, effectiveSeconds, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
   LIVE_XP_MULT, PLAY_GOLD, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
+import { DANGER_MAX } from '../bigworld/gen';
+import { dangerLimit } from '../bigworld/offline';
 
 /**
  * Pack sizes in days of need, smallest to largest ($0.99, $2.99, $4.99 and the one-time $4.99 bundle),
@@ -52,12 +54,14 @@ export interface PackState {
 
 /** A real day of income for a player who checks in once a day: a day away plus a 30-minute session. */
 export function dayIncome(g: Game): Bundle {
-  // The idle rate for the away part, without what real time away adds for long fights (economy.awayPace, 2026-12-27).
+  // The away part pays what a real day away does (economy.awayXp, Todd 2026-12-28), and like it for the lands the walk
+  // reaches: the edge of what the party dares (dangerLimit), so a pack's day is never worth less than a free one.
   // 2026-12-10: the session earns live rewards (LIVE_XP_MULT x the idle rate), the day away is tapered.
-  const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)) + 1800 * LIVE_XP_MULT;
+  const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)), live = 1800 * LIVE_XP_MULT;
+  const reach = Math.max(g.level, Math.min(DANGER_MAX, dangerLimit(partyPower(g), false)));
   // t423u: away time pays XP only; gold is the few chests the walk passes plus the session's chests.
   // Paid XP is sized by the rate before the level gap (economy.xpGap): a purchase never shrinks to 0.
-  return { xp: r.xpRaw * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
+  return { xp: awayXp(g, reach) * away + r.xpRaw * live, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
 }
 
 /** Everything the party could still spend before its caps: Armory tiers, upgrades, and hero levels up to the engine bound (no level cap). */
