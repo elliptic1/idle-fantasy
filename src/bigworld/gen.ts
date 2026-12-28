@@ -694,7 +694,7 @@ export function terrain(seed: number, p: V3): Tile {
 const tileTerrain = terrain;
 
 /** Hero level at a power / danger value (piecewise linear; tools/progress.ts, FF pacing): [danger, level] points. */
-const LEVEL_PTS = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
+const LEVEL_PTS = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [6.85, 37], [8.61, 55], [9.5, 65], [12, 70]];
 
 /**
  * Monster level by distance (Todd, 2026-12-12: "cut up the globe in hemispheres and divide up the

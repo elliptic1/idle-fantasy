@@ -24,11 +24,11 @@ const fresh = () => E.newGame(0, 42);
 const id = (j: JobId) => JOB_INDEX[j];
 
 // ---- data -----------------------------------------------------------------------------------
-test('job data: 21 valid jobs, 0-3 keep their 1.0 meaning and numbers', () => {
+test('job data: 21 valid jobs, 0-3 keep their 1.0 meaning and numbers (Thief hits a little harder since 2026-12-27)', () => {
   assert.equal(JOBS.length, 21);
   assert.equal(new Set(JOB_IDS).size, JOBS.length);
   assert.deepEqual(JOBS.slice(0, 4).map(j => j.id), ['warrior', 'knight', 'thief', 'blackmage']);
-  assert.deepEqual(JOBS.slice(0, 4).map(j => j.atk), [[6, 2.4], [5, 2.1], [4.5, 2.0], [5.5, 2.3]]);
+  assert.deepEqual(JOBS.slice(0, 4).map(j => j.atk), [[6, 2.4], [5, 2.1], [4.5, 2.15], [5.5, 2.3]]);
   assert.deepEqual(JOBS.slice(0, 4).map(j => j.perkKind), [0, 1, 2, 3]);
   assert.deepEqual(JOBS.slice(0, 4).map(j => j.spd), [1, 1, 1, 1]);
   assert.deepEqual(JOBS.slice(0, 4).map(j => [j.weapon, j.armor]), [['sword', 'armor'], ['spear', 'shield'], ['dagger', 'helmet'], ['staff', 'armor']]);

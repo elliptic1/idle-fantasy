@@ -20,6 +20,17 @@ node --import tsx tools/balance/cli.ts example.json > replay.json
 
 The CLI accepts a report or its `config` object. The same engine runs in the browser worker. Seeds are consecutive unsigned 32-bit integers, starting at the selected seed and wrapping at 2³². All comparisons use a fresh game on each side. See [config.ts](config.ts) for schedules and bounds and [the job table](../../src/jobs/data.ts) for job IDs.
 
+## Find outliers
+
+```sh
+node --import tsx tools/balance/sweep.ts > sweep.json          # 24 fights a point from seed 7, about a minute
+```
+
+[sweep.ts](sweep.ts) puts every job (in each slot of the starting party, and four of a kind), every monster family, every
+stretch of the road and every gear slot through the same seeded fights at four stages. `ladder` is the share of bosses beaten
+from 0.4 levels under the starting party's power to 0.8 over it, `packHp` the HP left after three ordinary foes.
+[tests/balance-sweep.test.ts](../../tests/balance-sweep.test.ts) keeps the outliers found on 2026-12-27 fixed.
+
 ## Interpretation
 
 - The baseline uses the game's starting lineup and 100% modifiers. Each pair shares its seed, route draws, schedule and boss strength. Both parties equip better finds, buy tiers and spend on the best upgrades with the same policy as [the map progression tool](../progress.ts). The simulator breaks upgrade scores tied within 1e-13 by slot index to avoid runtime-specific rounding differences.

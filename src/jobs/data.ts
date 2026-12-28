@@ -163,7 +163,7 @@ const DEFS: Record<JobId, Def> = {
   },
   thief: {
     name: 'Thief', role: 'Steal, flee, speed', color: '#7cc65a', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
-    perkKind: 2, atk: [4.5, 2.0], spd: 1, hp: 0.95, mag: 0.7, anim: 'stab', starting: true,
+    perkKind: 2, atk: [4.5, 2.15], spd: 1, hp: 0.95, mag: 0.7, anim: 'stab', starting: true,
     look: { main: '#7cc65a', accent: '#38b4a0', hair: '#3a2838', trim: '#8c5838', body: 'light', head: 'hood', scarf: true },
     abilities: [
       a('pilfer', 'Pilfer', 'steal', 1, 1.5, 1, 'Tries to lift gold from the foe (once per foe).'),
@@ -221,7 +221,7 @@ const DEFS: Record<JobId, Def> = {
   },
   redmage: {
     name: 'Red Mage', role: 'Light magic of both kinds', color: '#d8343c', weapon: 'sword', armor: 'armor', armorClass: 'light',
-    perkKind: 3, atk: [5.2, 2.15], spd: 1, hp: 1.0, mag: 1.1, anim: 'slash', healAt: 0.45,
+    perkKind: 3, atk: [5.2, 2.25], spd: 1, hp: 1.0, mag: 1.1, anim: 'slash', healAt: 0.45,
     look: { main: '#d8343c', accent: '#f4eee2', hair: '#e8c880', trim: '#e8b848', body: 'light', head: 'feather', cape: true },
     abilities: [
       a('flicker', 'Flicker', 'magic', 1, 1.4, 2, 'A small flame.', { element: 'fire' }),
@@ -281,7 +281,7 @@ const DEFS: Record<JobId, Def> = {
   },
   summoner: {
     name: 'Summoner', role: 'Summons', color: '#2fb3a0', weapon: 'staff', armor: 'helmet', armorClass: 'robe',
-    perkKind: 3, atk: [4.2, 1.8], spd: 0.95, hp: 0.85, mag: 1.4, anim: 'bolt',
+    perkKind: 3, atk: [4.6, 2.1], spd: 0.95, hp: 0.9, mag: 1.4, anim: 'bolt',
     look: { main: '#2fb3a0', accent: '#e8b848', hair: '#3a8a6a', trim: '#e8b848', body: 'robe', head: 'horned' },
     abilities: [
       a('call_cinderwyrm', 'Call Cinderwyrm', 'summon', 1, 3.2, 5, 'A wyrm of embers breathes fire.', { element: 'fire' }),
@@ -417,7 +417,7 @@ const DEFS: Record<JobId, Def> = {
   },
   berserker: {
     name: 'Berserker', role: 'Always attacks, hits hard', color: '#a03a20', weapon: 'axe', armor: 'armor', armorClass: 'heavy',
-    perkKind: 0, atk: [6.6, 2.6], spd: 0.95, hp: 1.3, mag: 0.4, anim: 'smash', berserk: true,
+    perkKind: 0, atk: [6.6, 2.45], spd: 0.95, hp: 1.2, mag: 0.4, anim: 'smash', berserk: true,
     look: { main: '#a03a20', accent: '#3c2228', hair: '#e07030', trim: '#6a7896', body: 'gi', head: 'horned', pauldrons: true },
     abilities: [
       a('frenzy', 'Frenzy', 'strike', 1, 1.5, 2, 'Wild swings.'),
