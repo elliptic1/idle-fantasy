@@ -40,6 +40,8 @@ export const viewK = (v: GlobeView) => Math.min(viewW(v), viewH(v)) / 2 * v.zoom
 export interface GlobeMarker {
   id: string; p: V3; glyph: string; ring?: string; tint?: string; label?: string;
   /** t384u: rumoured places are drawn faint; armory towns carry their tier; `rank` wins a cluster. */
+  /** One of the many small places named by a found map (area-map.ts): a small mark that only merges with its like. */
+  small?: boolean;
   faint?: boolean; armory?: number; rank?: number;
   /** t391u: been there (the icon is drawn dimmer). */
   dim?: boolean;
@@ -138,6 +140,8 @@ export function unprojectGlobe(v: GlobeView, x: number, y: number): V3 | null {
 
 /** Glyph scale by zoom: 1x out to a region, 2x and 3x close up (whole pixels). */
 export const glyphScale = (zoom: number) => zoom >= 1024 ? 3 : zoom >= 96 ? 2 : 1;
+/** ...of one marker: the many small places a found map names stay small, to leave room for their names. */
+const markScale = (m: GlobeMarker, zoom: number) => m.small ? 1 : glyphScale(zoom);
 /** Place names are written under the glyphs from this zoom (the selected one always). */
 export const LABEL_ZOOM = 12;
 /** Markers closer than this many map pixels (times the glyph scale) merge into one with a count. */
@@ -149,12 +153,12 @@ export interface Shown { m: GlobeMarker; sp: { x: number; y: number; z: number }
  * group stands for it (the selected one always wins) with a count; zooming in splits the groups.
  */
 export function clusterMarkers(v: GlobeView, markers: GlobeMarker[], selected?: string): Shown[] {
-  const px = CLUSTER_PX * glyphScale(v.zoom);
+  const crowd = (m: GlobeMarker) => CLUSTER_PX * markScale(m, v.zoom);
   const all = markers.map(m => ({ m, sp: projectGlobe(v, m.p) })).filter(o => o.sp) as { m: GlobeMarker; sp: Shown['sp'] }[];
   all.sort((a, b) => (b.m.id === selected ? 1 : 0) - (a.m.id === selected ? 1 : 0) || (b.m.rank ?? 0) - (a.m.rank ?? 0));
   const out: Shown[] = [];
   for (const o of all) {
-    const g = out.find(k => Math.abs(k.sp.x - o.sp.x) < px && Math.abs(k.sp.y - o.sp.y) < px);
+    const g = out.find(k => !k.m.small === !o.m.small && Math.abs(k.sp.x - o.sp.x) < crowd(o.m) && Math.abs(k.sp.y - o.sp.y) < crowd(o.m));
     if (g) { g.n++; g.ids.push(o.m.id); } else out.push({ ...o, n: 1, ids: [o.m.id] });
   }
   return out;
@@ -711,7 +715,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
   // Places (t384u): glyphs that grow with the zoom, faint '?' for rumours, an armory tier badge,
   // crowded ones merged with a count, names close up; the selected one pulses and is always named.
-  const sc = glyphScale(v.zoom);
+  const scaleOf = (m: GlobeMarker) => markScale(m, v.zoom);
   // Towns and castles drawn as plans stand alone (the plans are sized to keep clear of their neighbours).
   const foot = c.foot ?? new Map<string, number>();
   const shown = clusterMarkers(v, s.markers.filter(m => !foot.has(m.id) && (!c.footHidden?.has(m.id) || m.id === s.selected)), s.selected);
@@ -727,6 +731,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     settlement(ctx, m.id, sp.x, sp.y, tier, Math.max(4, Math.min(12, Math.round(40 * (1 + tier * 0.4) / c.tpp))));
   }
   for (const { m, sp, n } of shown) {
+    const sc = scaleOf(m);
     if (m.shroud) {
       // Under the clouds: only an outline, as if something tall breaks the cloud top.
       ctx.globalAlpha = 0.78;
@@ -748,7 +753,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     else if (m.armory) digits(ctx, String(m.armory), bx, Math.round(sp.y) + 2 * sc, '#10121e', '#ffd84a');
   }
   // Label space: every marker and the party are kept clear; place names first, then region names.
-  const half = (m: GlobeMarker) => foot.get(m.id) ?? 4.5 * sc;
+  const half = (m: GlobeMarker) => foot.get(m.id) ?? 4.5 * scaleOf(m);
   const taken: number[][] = shown.map(({ m, sp }) => [sp.x - half(m), sp.y - half(m), sp.x + half(m), sp.y + half(m)]);
   const pp0 = projectGlobe(v, s.party);
   if (pp0) taken.push([pp0.x - 6, pp0.y - 6, pp0.x + 6, pp0.y + 6]);
@@ -758,9 +763,16 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     for (const { m, sp, n } of [...shown].sort((a, b) => (b.m.rank ?? 0) - (a.m.rank ?? 0))) {
       if (n > 1 || !m.label || m.shroud || m.id === s.selected) continue;
       // Under the glyph, or under the plan of a town or castle.
-      const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y + Math.max(5 * sc, foot.get(m.id) ?? 0)) + 7;
-      const r = [x - w / 2, y - 7, x + w / 2, y + 2];
-      if (r[0] < 0 || r[2] > W || r[3] > H || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
+      const w = Math.ceil(ctx.measureText(m.label).width) + 2;
+      // (A small place near the edge has its name moved in, to be read whole.)
+      const x = Math.round(m.small && sp.x > 0 && sp.x < W ? Math.max(w / 2 + 1, Math.min(W - w / 2 - 1, sp.x)) : sp.x);
+      let y = Math.round(sp.y + Math.max(5 * scaleOf(m), foot.get(m.id) ?? 0)) + 7;
+      const box = () => [x - w / 2, y - 7, x + w / 2, y + 2];
+      const free = (r: number[]) => r[0] >= 0 && r[2] <= W && r[3] <= H && !taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]);
+      // No room under a small place: its name goes above it.
+      if (m.small && !free(box())) y = Math.round(sp.y) - 7;
+      const r = box();
+      if (!free(r)) continue;
       taken.push(r);
       ctx.fillStyle = '#10121eb0'; ctx.fillRect(Math.round(r[0]), r[1], w, 9);
       ctx.fillStyle = m.faint || m.dim ? '#b4b8cc' : m.glyph === 'goal' || m.glyph === 'rumour' ? '#ffe08a' : '#e8ecff';
@@ -812,7 +824,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
   const sel = shown.find(o => o.m.id === s.selected);
   if (sel) {
-    const r = Math.max(8 * sc, Math.round(foot.get(sel.m.id) ?? 0) + 2) + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
+    const r = Math.max(8 * scaleOf(sel.m), Math.round(foot.get(sel.m.id) ?? 0) + 2) + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
     pixelRing(ctx, sel.sp.x, sel.sp.y, r, '#ffffff');
     pixelRing(ctx, sel.sp.x, sel.sp.y, r + 1, '#10121e');
     const label = sel.m.label;
@@ -821,7 +833,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.textAlign = 'center';
       const w = Math.ceil(ctx.measureText(label).width) + 6;
       const lx = Math.max(w / 2 + 1, Math.min(W - w / 2 - 1, Math.round(sel.sp.x)));
-      const lr = Math.max(8 * sc, Math.round(foot.get(sel.m.id) ?? 0) + 2);
+      const lr = Math.max(8 * scaleOf(sel.m), Math.round(foot.get(sel.m.id) ?? 0) + 2);
       const ly = sel.sp.y > 24 + lr ? Math.round(sel.sp.y) - lr - 6 : Math.round(sel.sp.y) + lr + 6;
       ctx.fillStyle = '#10121ed8';
       ctx.fillRect(Math.round(lx - w / 2), ly - 7, w, 10);

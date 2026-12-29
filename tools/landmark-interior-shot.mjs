@@ -59,6 +59,19 @@ try {
         const o = `${out}/${key}-open.png`; await page.screenshot({ path: o }); console.log(o, q.name);
       }
       await page.waitForFunction(() => !window.__idle.world.inside, null, { timeout: 60000, polling: 200 });
+      if (aim === 'map') {   // and the World Map close up: the landmarks the map named (area-map.ts)
+        const click = sel => page.evaluate(sel => [...document.querySelectorAll('button')].find(b => b.matches(sel) || b.textContent === sel)?.click(), sel);
+        const clean = () => page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Got it')?.click());
+        await page.evaluate(() => document.getElementById('map').click()); await page.waitForTimeout(1500);
+        await clean(); await page.waitForTimeout(500);
+        await page.evaluate(() => document.querySelector('.map-full-btn')?.click()); await page.waitForTimeout(1500);
+        await click('Party'); await page.waitForTimeout(1500);
+        for (let k = 0; k < 11; k++) {
+          await page.evaluate(() => [...document.querySelectorAll('.map-fab')].find(b => b.textContent.includes('+'))?.click()); await page.waitForTimeout(700);
+          if (k > 4) { const o = `${out}/${key}-map-${String(k).padStart(2, '0')}.png`; await page.screenshot({ path: o }); console.log(o); }
+        }
+        await page.keyboard.press('Escape');
+      }
       console.log('  out again, claimed:', await page.evaluate(id => window.__idle.world.explorer.known(id), q.id));
     } catch (e) { code = 1; console.error(key, q.name, e.message.split('\n')[0]); console.error('  ', await page.evaluate(id => { const w = window.__idle.world, s = w.inside; return JSON.stringify({ inside: s?.plan.name, t: s?.time, stop: s?.stop, wait: s?.wait, route: s?.route?.length, goal: s?.goal, done: s?.hall?.done, known: w.explorer.known(id), arrival: w.arrival?.id, arrived: w.arrivedAt, enemy: w.enemy?.name, battle: !!w.battle, resting: w.resting, clock: w.clock, pause: w.pauseUntil }); }, q.id)); await page.evaluate(() => { window.__idle.world.inside = null; window.__idle.game.world.inside = undefined; }); }
   }

@@ -1,4 +1,5 @@
 // Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
+import type { MappedPlace } from './area-map';
 import type { ShipSave, VoyageSave } from './ports';
 import type { TownDay, TownRec } from './town-life';
 import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, Tile, WATER, type PoiKind } from './gen';
@@ -26,6 +27,10 @@ export interface WorldSave {
   relaid?: number;
   /** Catalog places heard of but not yet reached (place ids, places.ts), newest last. */
   rumored?: string[];
+  /** Landmarks and springs named by the maps found inside landmarks (area-map.ts), newest last. */
+  mapped?: MappedPlace[];
+  /** Maps read inside landmarks while the app was away (offline.ts), their places still to be put on the Map: world.ts readAhead. */
+  mapsDue?: { id: string; name: string; region: number; p: V3 }[];
   /** "Walk there": the place the party is travelling to (place id or journal id) and where it is. */
   /** `hold`: a boss door (main story): arriving parks the party there, safe, until the player comes. */
   /** `vehicle`: a maker's town (main story, vehicle-quests.ts): arriving there plays the talk and reveal. */

@@ -39,6 +39,7 @@ import { MAP_BACK, MAP_EXIT } from './bigworld/maphandoff';
 import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
+import { arrivalSeen } from './bigworld/arrival';
 import { isUnknownName, shownName } from './bigworld/known-names';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { airshipEta, etaSeconds, etaVia, formatEta, roadPace } from './bigworld/travel';
@@ -1329,6 +1330,8 @@ interface MapEntry {
   at?: number;
   /** 2026-12-10 globe fog: a catalog place not yet known, in a region the party has been to (seen from afar)… */
   sighted?: boolean;
+  /** Named by a map found inside a landmark (area-map.ts), not reached yet: its own mark, not the '?' of a rumour. */
+  mapped?: boolean;
   /** …or under the clouds (only its outline shows, and the card keeps its secrets). */
   shrouded?: boolean;
 }
@@ -1389,6 +1392,10 @@ function mapEntries(): MapEntry[] {
     if (j.id.startsWith('pl:') || isCampId(j.id)) continue;
     out.push({ id: j.id, name: j.name, kind: j.kind, p: j.p, region: j.region, visited: true, rumoured: false, catalog: false, danger: danger(seed, j.p, spawn), at: j.at });
   }
+  // (Not the ones been to whose journal line has since dropped out.)
+  for (const q of game.world?.mapped ?? []) if (!arrivalSeen(game, q.id)) {
+    out.push({ ...q, visited: false, rumoured: true, mapped: true, catalog: false, danger: danger(seed, q.p, spawn) });
+  }
   return dedupePlaces(out);
 }
 
@@ -1438,8 +1445,10 @@ function mapReasons(): Reasons {
 const unmet = (e: MapEntry) => { const r = world.planet.regions[e.region]; return r ? placeMonsters(game, r, e.id) : null; };
 /** Sights are drawn from these zooms: spotted places, then outlines under the clouds. */
 const SIGHT_ZOOM = 10, SHROUD_ZOOM = 14;
+/** Places named by a found map lie some 100 tiles apart: drawn once there is room between them. */
+const MAPPED_ZOOM = 768;
 /** Which marker set a zoom wants (the markers are rebuilt when it changes). */
-const markerBucket = (z: number) => (z >= 16 ? 4 : 0) + (z >= SHROUD_ZOOM ? 2 : 0) + (z >= SIGHT_ZOOM ? 1 : 0);
+const markerBucket = (z: number) => (z >= MAPPED_ZOOM ? 8 : 0) + (z >= 16 ? 4 : 0) + (z >= SHROUD_ZOOM ? 2 : 0) + (z >= SIGHT_ZOOM ? 1 : 0);
 function globeMarkers(entries: MapEntry[], zoom: number, sights: MapEntry[] = []): GlobeMarker[] {
   const power = partyPower(game), why = mapReasons();
   const far: GlobeMarker[] = [];
@@ -1449,12 +1458,12 @@ function globeMarkers(entries: MapEntry[], zoom: number, sights: MapEntry[] = []
       ? { id: e.id, p: e.p, glyph: glyphName(e.kind, e.tier), shroud: true, rank: -1 }
       : { id: e.id, p: e.p, label: e.name, glyph: glyphName(e.kind, e.tier), faint: false, armory: armoryAt(game.seed, e.id)?.tier, rank: (RANK[e.kind] ?? 0) + (e.tier === 'city' ? 1 : 0) - 1 });
   }
-  return far.concat(entries.filter(e => e.catalog || zoom >= 16).map(e => {
+  return far.concat(entries.filter(e => e.catalog || e.id === mapSelected || zoom >= (e.mapped ? MAPPED_ZOOM : 16)).map(e => {
     const arm = e.catalog ? armoryAt(game.seed, e.id)?.tier : undefined;
     const mark = placeMark(e, whyGo(e.id, e.p, why));
     return {
-      id: e.id, p: e.p, label: e.name,
-      glyph: mark === 'goal' ? 'goal' : mark === 'rumour' ? 'rumour' : glyphName(e.kind, e.tier),
+      id: e.id, p: e.p, label: e.name, small: e.mapped,
+      glyph: mark === 'goal' ? 'goal' : mark === 'rumour' && !e.mapped ? 'rumour' : glyphName(e.kind, e.tier),
       tint: e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR],
       ring: e.catalog && mark === 'visited' ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
       dim: mark === 'visited', armory: arm,
@@ -1924,7 +1933,8 @@ function showMap() {
   for (const [name] of FILTERS) chips.append(button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); }));
   content.append(chips);
   const kinds = FILTERS.find(f => f[0] === mapFilter)![1];
-  const list = entries.filter(j => !kinds.length || kinds.includes(j.kind))
+  // (The dozens of small places a found map names stay under Other, or the towns would drown in them.)
+  const list = entries.filter(j => !kinds.length ? !j.mapped : kinds.includes(j.kind))
     .map(e => ({ e, t: etaTo(e) })).sort((a, b) => a.t - b.t);
   if (!list.length) content.append(node('p', 'panel-meta', 'Nothing here yet. Listen for rumours in town: places you hear of appear on the globe.'));
   let shownRows = 0, group = -1;
@@ -1962,7 +1972,7 @@ function glyphIcon(e: MapEntry) {
   if (e.catalog) pixelRing(x, 6, 6, 6, tripThreat(e.p, e.danger).color);   // the same tier as the row's label
   const mark = placeMark(e, whyGo(e.id, e.p, mapReasons()));
   if (mark === 'visited') x.globalAlpha = 0.72;
-  drawGlyph(x, mark === 'goal' ? 'goal' : mark === 'rumour' ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
+  drawGlyph(x, mark === 'goal' ? 'goal' : mark === 'rumour' && !e.mapped ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
   x.globalAlpha = 1;
   if (mark === 'visited' && (unmet(e)?.unseen ?? 0) > 0) beastDot(x, 1, 1); // [t416u]
   return c;
@@ -2102,7 +2112,7 @@ function placeTapCard(j: MapEntry) {
   head.append(glyphIcon(j), node('strong', '', j.name), tapClose());
   const going = game.world?.dest?.id === j.id;
   card.append(head,
-    node('small', '', `${what} · ${reg?.name ?? ''}${j.visited ? '' : j.rumoured ? ' · heard of' : j.sighted ? ' · spotted, not yet visited' : ' · not yet explored'}${!j.visited && underCloud(j.p, j.region) ? ' · shrouded in cloud' : ''}`),
+    node('small', '', `${what} · ${reg?.name ?? ''}${j.visited ? '' : j.mapped ? ' · named on a map' : j.rumoured ? ' · heard of' : j.sighted ? ' · spotted, not yet visited' : ' · not yet explored'}${!j.visited && underCloud(j.p, j.region) ? ' · shrouded in cloud' : ''}`),
     node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaTo(j))} on foot${going ? ' · on the way' : ''}`),
     ...threatLines(j.p, j.danger));
   const row = node('div', 'map-card-actions');
@@ -2192,7 +2202,7 @@ function placeDetails(j: MapEntry) {
   const card = node('div', 'map-card map-details px-panel');
   card.append(node('small', 'map-details-head', isUnknownName(j.name) ? 'About this place' : `About ${j.name}`));
   // t391u: been there or not, and why go.
-  card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.rumoured ? 'Not yet explored · heard of in town' : 'Not yet explored'));
+  card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.mapped ? 'Not yet explored · named on a map you found' : j.rumoured ? 'Not yet explored · heard of' : 'Not yet explored'));
   for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
   const beasts = unmet(j); // [t416u] the region's Bestiary page
   if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
@@ -2258,7 +2268,7 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, spotsFound(ip))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
   const threat = tripThreat(j.p, j.danger);
   const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
-  const status = j.rumoured ? 'Rumoured' : j.catalog ? 'Visited' : reg?.name ?? '';
+  const status = j.mapped ? 'On your map' : j.rumoured ? 'Rumoured' : j.catalog ? 'Visited' : reg?.name ?? '';
   const dangerEl = node('small', 'map-danger', threatText(threat));
   dangerEl.style.color = threat.color;
   const going = game.world?.dest?.id === j.id;

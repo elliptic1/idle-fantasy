@@ -152,6 +152,7 @@ import { HaulRig, type HaulPose } from './bigworld/haul';
 import { HULL, Seaway, type Hazard } from './bigworld/seaway';
 import { alongside, atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
+import { addMapped, AreaScan, farPlaces, nameList } from './bigworld/area-map';
 import { aimText, caveById, caveOfChunk, claimedText, HALL_AGAIN, HALL_MAX, hallFor, hallKeeperLine, isCaveId, type Aim, type Hall } from './bigworld/landmark-interior';
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { calmAt, CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
@@ -1634,6 +1635,7 @@ export class World {
     const g = this.game;
     const w = g.world!;
     this.clock += dt;
+    this.readAhead();
     this.dragSpent = !!steer && (this.dragSpent || !!this.battle);
     if (this.dragSpent) steer = 0;
     // GB-137: a live rest on the open map zooms in on the campfire (never inside, in a fight, a fall, afloat or aloft).
@@ -3848,7 +3850,9 @@ export class World {
     this.explorer.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now }); this.explorer.mark(q.id, now);
     this.events.emit('landmark_reached', { id: q.id, kind: 'landmark', name: q.name, regionId: q.region });
     markArrival(g, q.id);
-    const aim = s.plan.hall!.aim, b = this.payHall(q, aim);
+    const aim = s.plan.hall!.aim;
+    if (aim === 'map') this.readMap();   // (read by now, unless the visit ran out of time)
+    const b = this.payHall(q, aim);
     g.world!.hallTold = this.hallNews(q.name, `${THEMES[s.plan.theme].label} ·`, b);   // saved: the app may go before the way out
     // The bar holds about 25 characters: gold that doesn't fit is told by the toast on the way out.
     const said = claimedText(aim), more = `${said} +${format(b.gd)} G`;
@@ -3889,6 +3893,53 @@ export class World {
     this.signals.save();
   }
 
+  /** The map being read (area-map.ts): its places are looked up while the party walks to it. */
+  private area: { q: { id: string; name: string; region: number; p: V3 }; scan: AreaScan; next: number } | null = null;
+  private unfoldMap(q: { id: string; name: string; region: number; p: V3 }) {
+    if (this.area?.q.id === q.id) return;
+    this.area = { q, scan: new AreaScan(this.game.seed, q.p), next: 0 };
+  }
+  /** A place of the map every few frames, so no frame waits for all of them. */
+  private readAhead() {
+    const s = this.inside, w = this.game.world!, live = !!s?.hall && !s.hall.done && s.plan.hall?.aim === 'map';
+    // Maps read while away wait in the save until they are done, so closing the app again loses none.
+    const due = live ? undefined : w.mapsDue?.[0];
+    if (live) this.unfoldMap(s!.poi); else if (due) this.unfoldMap(due);
+    const a = this.area;
+    if (!a || this.clock < a.next) return;
+    a.next = this.clock + 0.12;
+    if (!a.scan.done) a.scan.step();
+    else if (due) {
+      w.mapsDue!.shift();
+      if (!w.mapsDue!.length) delete w.mapsDue;
+      this.readMap(true);
+      this.signals.save();
+    }
+  }
+  /**
+   * The map is read: every place on it is known by name and on the Map (Todd 2026-12-29), and a toast says which.
+   * Returns what the party says about it, or null when it names nothing new.
+   */
+  private readMap(away = false): string | null {
+    const a = this.area;
+    this.area = null;
+    if (!a) return null;
+    const g = this.game, w = g.world!, { q, scan } = a, ex = this.explorer;
+    const near = addMapped(w, scan.finish().filter(x => x.id !== q.id && !this.hallClaimed(x.id)));
+    const far = farPlaces(g.seed, q.p).filter(x => x.id !== q.id && ex.addRumour(x.id));
+    for (const x of far) this.events.emit('place_rumoured', { id: x.id, name: x.name, kind: x.kind });
+    if (!near.length && !far.length) return null;
+    const land = this.planet.regions[q.region]?.name ?? 'these lands', names = far.map(x => x.name);
+    const here = near.length ? `${near.length} ${near.length === 1 ? 'place' : 'places'} close by` : '';
+    const line = `A map of ${land}! It names ${[here, nameList(names, 2)].filter(Boolean).join(', and further out ')}.`;
+    const log = w.rumours ??= [];
+    log.push({ text: `It names ${[here, nameList(names, names.length)].filter(Boolean).join(', and further out ')}.`, who: `a map found in ${q.name}`, place: q.name, at: Date.now() });
+    if (log.length > 12) log.splice(0, log.length - 12);
+    this.signals.toast({ title: away ? `Found while away: a map of ${land}` : `A map of ${land}`, detail: `${nameList([...names.slice(0, 2), ...near.map(x => x.name), ...names.slice(2)], 4)} · named on the Map`, tone: 'region' });
+    this.signals.save();
+    return line;
+  }
+
   /** At a stop inside a landmark: a look round a room, or what claims the place. */
   private hallStop(s: Inside, stop: Stop) {
     const g = this.game, hf = s.map.hall!, aim = s.plan.hall!.aim, prog = this.progress(), h = hash(g.seed, hashId(s.plan.id), 77);
@@ -3903,11 +3954,14 @@ export class World {
       s.wait = 1.8;
       if (s.hall!.done) return;   // (the reveal makes the lid's sound)
     } else {
-      // Word of a place further out, as a shrine's keeper gives: on the map piece, or from whoever lives here.
+      // The map names all the land around (readMap). One with nothing new on it, and whoever lives here, still
+      // give word of a place further out, as a shrine's keeper does.
       const npc = s.map.npcs[0], from = s.poi.p, map = aim === 'map';
-      const [q] = s.hall!.done ? [] : this.revealRumours(from, 1, map ? `a map found in ${s.plan.name}` : npc.name);
+      if (map && !s.hall!.done) this.unfoldMap(s.poi);
+      const read = map && !s.hall!.done ? this.readMap() : null;
+      const [q] = s.hall!.done || read ? [] : this.revealRumours(from, 1, map ? `a map found in ${s.plan.name}` : npc.name);
       const word = q ? `${q.name} lies ${compass(bearingBetween(from, q.p, this.planet.spawn))}, ${farWords(daysFor(angle(from, q.p) * RADIUS))}.` : '';
-      const line = map ? (word ? `A piece of a map! ${word}` : 'A piece of a map: roads the party has already walked.') : `${hallKeeperLine(h)}${word ? ` ${word}` : ''}`;
+      const line = read ?? (map ? (word ? `A map! Most of it the party knows, but ${word}` : 'A map: roads the party has already walked.') : `${hallKeeperLine(h)}${word ? ` ${word}` : ''}`);
       s.wait = 4;
       s.bubble = { at: hf.aim!, lines: wrap(line, 27, 6), t: s.wait };
       if (!map) { this.events.emit('npc_met', { castleId: s.plan.id, role: npc.role, name: npc.name }); this.heard(npc.name, npc.role, [line]); }

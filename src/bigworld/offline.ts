@@ -24,6 +24,7 @@ import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
 import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, exploreDone, type ExploreEnv } from './exploremode';
 import { offlineEncounter } from './engage';
+import { DUE_CAP } from './area-map';
 import { caveOfChunk, doneText, HALL_SECS, hallFor } from './landmark-interior';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { SPEED } from './seek';
@@ -592,6 +593,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     markArrival(g, q.id);
     if (q.kind === 'landmark') { t += ARRIVAL_SECS; out.arrivals = (out.arrivals ?? 0) + 1; }
     note(`Went inside ${q.name}: ${doneText(hall.aim)}.`);
+    // Its places are looked up on return, a few at a time (world.ts readAhead).
+    if (hall.aim === 'map') w.mapsDue = [...w.mapsDue ?? [], { id: q.id, name: q.name, region: q.region, p: q.p }].slice(-DUE_CAP);
     return true;
   };
   // A visit the app was closed on is finished first; it was the player's own find, so it pays in full on return (world.ts hallAgain).

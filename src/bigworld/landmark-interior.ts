@@ -22,7 +22,7 @@ import { connected } from './quest-visit';
 
 /** What the inside of a landmark is: a tower, a hollow tree, a dwarven hall, a lighthouse, a shrine hall, a drowned temple, a cave. */
 export type HallKind = 'tower' | 'tree' | 'gate' | 'light' | 'shrine' | 'temple' | 'cave' | 'icecave';
-/** What claims it: every room seen, the chest opened, the piece of a map read, the one inside talked to. */
+/** What claims it: every room seen, the chest opened, the map read (area-map.ts), the one inside talked to. */
 export type Aim = 'rooms' | 'chest' | 'map' | 'talk';
 export interface Hall { kind: HallKind; aim: Aim }
 export interface HallFloor {
@@ -222,15 +222,15 @@ export function aimText(h: Hall, seen: number, rooms: number): string {
   switch (h.aim) {
     case 'rooms': return `Exploring · ${seen}/${rooms} rooms`;
     case 'chest': return 'Somewhere in here is a chest';
-    case 'map': return 'Looking for a piece of a map';
+    case 'map': return 'Looking for a map';
     case 'talk': return 'Someone lives here';
   }
 }
 /** ...and once it is done (the journal's words). */
 export function doneText(aim: Aim): string {
-  return aim === 'rooms' ? 'explored every room' : aim === 'chest' ? 'opened the treasure chest' : aim === 'map' ? 'read a piece of a map' : 'talked to the one who lives there';
+  return aim === 'rooms' ? 'explored every room' : aim === 'chest' ? 'opened the treasure chest' : aim === 'map' ? 'read a map of the land' : 'talked to the one who lives there';
 }
 /** The bar, as it is claimed. */
-export const claimedText = (aim: Aim) => ({ rooms: 'Every room explored!', chest: 'Treasure chest opened!', map: 'Map piece read!', talk: 'A new friend made!' })[aim];
+export const claimedText = (aim: Aim) => ({ rooms: 'Every room explored!', chest: 'Treasure chest opened!', map: 'Map read!', talk: 'A new friend made!' })[aim];
 const KEEPER_LINES = ['Visitors, after all these years!', 'You came inside! Most only stare.', 'Mind the step. Be welcome.', 'I thought I heard boots. Come in!'];
 export const hallKeeperLine = (h: number) => KEEPER_LINES[h % KEEPER_LINES.length];

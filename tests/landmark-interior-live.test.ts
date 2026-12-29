@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { BLOCKED, CHUNK, landmarkOfChunk, structureStep, terrain, WATER, type Poi } from '../src/bigworld/gen';
 import { ARRIVAL_SECS, arrivalSeen } from '../src/bigworld/arrival';
+import { addMapped, AREA_TILES, farPlaces, MAPPED_CAP, nameList } from '../src/bigworld/area-map';
+import { nameKnown, shownName } from '../src/bigworld/known-names';
 import { caveOfChunk, HALL_AGAIN, HALL_MAX, HALL_SECS, hallFor, type Aim } from '../src/bigworld/landmark-interior';
 import { freshWorld } from '../src/bigworld/migrate';
 import { offlineWalk } from '../src/bigworld/offline';
@@ -206,6 +208,79 @@ test('an open-air landmark is claimed at its foot, as before', () => {
   assert.equal(W.arrival?.id, open!.id); assert.deepEqual(s.reached, [open!.id]);
 });
 
+// Todd 2026-12-29: "the map could give them all the locations in a certain area of the globe so that they know the
+// names of all the landmarks in that little area, just like a normal map would".
+test('a map read inside names every landmark around and the places of the globe near it, and says so', () => {
+  const q = byAim.get('map')!, s = play(q), { W, g } = s;
+  const at = tileOf(q.p), cx = Math.floor(at.i / CHUNK), cy = Math.floor(at.j / CHUNK), around: Poi[] = [];
+  for (let y = -14; y <= 14; y++) for (let x = -14; x <= 14; x++) {
+    const l = landmarkOfChunk(SEED, at.face, cx + x, cy + y);
+    if (l && l.id !== q.id && tiles(l.p, q.p) < AREA_TILES - 1) around.push(l);
+  }
+  assert.ok(around.length > 12, `${around.length} landmarks around`);
+  const known = around.filter(l => nameKnown(g, l.id)).length;
+  assert.equal(known, 0, 'none known before');
+  s.go(q.door); s.step(20, () => !!W.inside);
+  s.step(3);
+  assert.equal(around.filter(l => nameKnown(g, l.id)).length, 0, 'nor before the map is reached');
+  s.step(HALL_MAX, () => W.explorer.known(q.id));
+  for (const l of around) { assert.ok(nameKnown(g, l.id), l.name); assert.equal(shownName(g, l), l.name); }
+  const far = farPlaces(SEED, q.p);
+  assert.ok(far.length); assert.ok(far.every(x => nameKnown(g, x.id)));
+  assert.equal(s.toasts.filter(x => x.startsWith('A map of ')).length, 1, s.toasts.join(' | '));
+  assert.match(W.inside.bubble.lines.join(' '), /It names \d+ places close by/);
+  // Kept in the save.
+  const saved = E.readSave(JSON.stringify(g), g.stamp);
+  assert.ok(around.every(l => nameKnown(saved, l.id)));
+});
+
+test('a map read while the app was away names its places on return, once, even if the app is closed again before that', () => {
+  // The landmarks around home with a map in them (some are too wide at the foot for the away walk to come near).
+  const maps: Site[] = [byAim.get('map')!];
+  for (let y = -13; y <= 13; y++) for (let x = -13; x <= 13; x++) {
+    const l = landmarkOfChunk(SEED, at0.face, Math.floor(at0.i / CHUNK) + x, Math.floor(at0.j / CHUNK) + y);
+    if (l && l.id !== maps[0].id && hallFor(SEED, l)?.aim === 'map') maps.push({ ...l, door: door(l, 6) ?? l.p });
+  }
+  for (const how of ['inside', 'walking past']) {
+    let q = maps[0];
+    const told = (s: ReturnType<typeof play>) => s.toasts.filter(x => x.includes('a map of ')).length;
+    let g = fresh(), r: ReturnType<typeof offlineWalk> | null = null;
+    if (how === 'inside') {
+      g.world!.hall = { id: q.id, kind: 'landmark', name: q.name, region: q.region, p: q.p }; g.world!.p = q.door;
+      r = offlineWalk(g, HALL_SECS + 5, 1e12);
+    } else for (let k = 0; k < maps.length * 20 && !r?.found.includes(q.name); k++) {   // (it looks around every 6 tiles only: from one of these it comes close)
+      q = maps[Math.floor(k / 20)]; g = fresh();
+      const w = g.world!, back = turn(q.p, bearingTo(q.p, q.door), k * Math.PI / 10);
+      for (const h of g.heroes) h.level = 60;
+      w.p = walk(q.p, back, 21 + k % 6).p; w.f = tangent(w.p, bearingTo(w.p, q.p)); w.vehicles = { m: 1 };
+      if (BLOCKED[terrain(SEED, w.p)] || WATER[terrain(SEED, w.p)]) continue;
+      w.dest = { id: 'spot', name: 'beyond', p: walk(q.p, turn(q.p, back, Math.PI), 40).p };
+      r = offlineWalk(g, 300, 1e12);
+    }
+    const w = g.world!;
+    assert.ok(r);
+    assert.ok(r.found.includes(q.name), `${how}: ${r.found}`);
+    assert.ok(w.mapsDue?.some(x => x.id === q.id), how);
+    const a = play(q, g);
+    a.step(0.5);
+    assert.equal(told(a), 0, 'not all in one frame');
+    const n = w.mapsDue!.length, s = play(q, E.readSave(JSON.stringify(g), g.stamp));   // closed again meanwhile
+    s.step(60, () => !s.g.world!.mapsDue); s.step(2);
+    assert.ok(told(s) >= 1 && told(s) <= n, `${how}: told ${told(s)} of ${n}`);
+    assert.ok(s.g.world!.mapped!.length > 12); assert.equal(s.g.world!.mapsDue, undefined);
+  }
+});
+
+test('a second map adds only what is new, and the oldest go once a save holds enough', () => {
+  const at = (k: number) => ({ id: `0:${k}:0:0`, kind: 'landmark' as const, name: `L${k}`, region: 0, p: home });
+  const w: { mapped?: ReturnType<typeof at>[] } = {};
+  assert.equal(addMapped(w, [at(1), at(2)]).length, 2);
+  assert.deepEqual(addMapped(w, [at(2), at(3)]).map(x => x.name), ['L3']);
+  addMapped(w, Array.from({ length: MAPPED_CAP }, (_, k) => at(k + 10)));
+  assert.equal(w.mapped!.length, MAPPED_CAP); assert.equal(w.mapped![0].id, '0:10:0:0');
+  assert.equal(nameList(['A', 'B', 'C'], 2), 'A, B and 1 more'); assert.equal(nameList(['A', 'B'], 2), 'A and B');
+});
+
 test('an old save: a landmark claimed before it had an inside stays claimed and is not gone into', () => {
   const q = byAim.get('chest')!, g = fresh();
   g.world!.journal!.push({ id: q.id, kind: 'landmark', name: q.name, region: q.region, p: q.p, at: 5 });
@@ -308,7 +383,7 @@ test('time away inside finishes the visit and walks on; it does not camp in ther
     if (!closed) w.suspend(); else assert.ok(g.world!.inside);
     const saved = E.readSave(JSON.stringify(g), g.stamp), r = offlineWalk(saved, 1800, 1e12);
     assert.ok(r.found.includes(q.name), 'found while away');
-    assert.ok(r.journal?.some(n => n.text.includes(`inside ${q.name}: read a piece of a map`)), 'and the journal says what they did');
+    assert.ok(r.journal?.some(n => n.text.includes(`inside ${q.name}: read a map of the land`)), 'and the journal says what they did');
     assert.ok(arrivalSeen(saved, q.id));
     assert.equal(saved.world!.inside, undefined);
     assert.ok(r.walked > 0, 'walked on after');

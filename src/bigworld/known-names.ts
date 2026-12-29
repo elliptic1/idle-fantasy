@@ -1,7 +1,7 @@
 // Names are found, not given (Todd 2026-12-24: "Landmark names shouldn't be known until I discover them
 // in the game"). A place the party has neither reached nor heard of is called by what it plainly is
 // ("Unknown landmark") on labels, toasts, the Map and quest boards. The name is known once the party
-// has been there, someone told of it (a rumour, the next armory), or an accepted quest sends the party
+// has been there, someone told of it (a rumour, the next armory), a map names it (area-map.ts), or an accepted quest sends the party
 // there by name. Quests to see a landmark, island or sea marvel do not name it: finding it does.
 import { armoryVisited, MAX_TIER, type Game } from '../economy';
 import { armoryOf } from './armories';
@@ -37,7 +37,7 @@ function questNames(g: Game, id: string) {
 
 /** Does the party know this place's name? */
 export function nameKnown(g: Game, id: string): boolean {
-  if (reached(g, id) || g.world?.rumored?.includes(id) || questNames(g, id)) return true;
+  if (reached(g, id) || g.world?.rumored?.includes(id) || g.world?.mapped?.some(q => q.id === id) || questNames(g, id)) return true;
   const visited = armoryVisited(g);
   return visited < MAX_TIER && armoryOf(g.seed, Math.max(visited + 1, 1))?.place.id === id;
 }
