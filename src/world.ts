@@ -314,8 +314,13 @@ const BUBBLE_TOP = 74;
 const ARMORY_HOLD = 90;
 /** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
 const DISSOLVE = 0.7;
-/** The interior action bar (a pixel window above the nav tabs): place, progress, and Leave on the right. */
-const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE_BTN = { x: 116, y: 257, w: 60, h: 27 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+/**
+ * The interior action bar (a pixel window above the nav tabs): place, progress, and a small Leave on the
+ * right, clear of the tabs and the screen edge (Todd 2026-12-28: the big one was too easy to hit).
+ */
+const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE_BTN = { x: 137, y: 261, w: 35, h: 17 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+/** In a dungeon Leave takes two taps: the second within this many seconds, but not so fast that it is one jittery tap. */
+const LEAVE_CONFIRM_S = 3, LEAVE_DOUBLE_S = 0.35;
 /** Seconds the action bar's second line names where a town or castle is, right after walking in. */
 const ARRIVAL_NOTE_S = 4;
 /** Towns and castles are drawn closer (18 px per tile, heroes at full size, like the map's close camera). */
@@ -9796,6 +9801,9 @@ export class World {
     }
   }
 
+  /** When Leave was first tapped in a dungeon (world clock), waiting for the confirming tap. */
+  private leaveAsked = -Infinity;
+
   /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
   tap(x: number, y: number, cssPerUnit = 2): boolean {
     if (this.vscene) return this.tapVehicleScene();
@@ -9807,7 +9815,14 @@ export class World {
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     if (hit(LEAVE_BTN)) {
-      if (!this.battle) this.leaveInterior({ title: `Left ${s.plan.name}`, detail: s.plan.kind === 'dungeon' ? 'Progress and opened chests are kept.' : 'Come back any time.' }, !!s.regroup);
+      if (this.battle) return true;
+      if (s.plan.kind === 'dungeon' && !s.regroup) {
+        const since = this.clock - this.leaveAsked;
+        if (since < LEAVE_DOUBLE_S) return true;
+        if (since > LEAVE_CONFIRM_S) { this.leaveAsked = this.clock; this.signals.sound('select'); return true; }
+        this.leaveAsked = -Infinity;
+      }
+      this.leaveInterior({ title: `Left ${s.plan.name}`, detail: s.plan.kind === 'dungeon' ? 'Progress and opened chests are kept.' : 'Come back any time.' }, !!s.regroup);
       return true;
     }
     if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
@@ -10586,7 +10601,9 @@ export class World {
     bands.forEach((c, i) => box(ctx, c, B.x + 1, B.y + 1 + i * bh, B.w - 2, Math.min(bh, ih - i * bh)));
     box(ctx, '#ffffff30', B.x + 1, B.y + 1, B.w - 2, 1);
     const L = LEAVE_BTN;
-    box(ctx, '#e8e8f4', L.x, B.y + 3, 1, B.h - 6);
+    const asking = !this.battle && !s.regroup && this.clock - this.leaveAsked <= LEAVE_CONFIRM_S;
+    box(ctx, asking ? '#ffe066' : '#8c98d8', L.x, L.y, L.w, L.h);
+    box(ctx, asking ? '#a03048' : '#1c2880', L.x + 1, L.y + 1, L.w - 2, L.h - 2);
     ctx.textAlign = 'left';
     const say = (str: string, x: number, y: number, color: string, size: number) => {
       ctx.font = `bold ${size}px ${PIXEL_FONT}`;
@@ -10606,7 +10623,8 @@ export class World {
     const qv = s.quest;
     say(fit(s.plan.name, L.x - B.x - 10, 8), B.x + 6, B.y + 11, '#ffffff', 8);
     let sub: string, subColor = '#fff6a8';
-    if (s.regroup) { sub = 'Everyone to the gate…'; subColor = '#c8e0ff'; }
+    if (asking) { sub = 'Tap again to leave'; subColor = '#ffe066'; }
+    else if (s.regroup) { sub = 'Everyone to the gate…'; subColor = '#c8e0ff'; }
     else if (s.note) sub = s.note.text;
     else if (qv && !qv.done) { sub = `Quest: ${qv.calls[0].label}`; subColor = '#ffe066'; }
     else if (s.hall && !s.hall.done) {
@@ -10632,14 +10650,9 @@ export class World {
     else if (m.name) sub = `${m.name} · ${s.floor + 1}/${s.plan.floors}`;
     else sub = `${this.floorLabel()} · floor ${s.floor + 1}/${s.plan.floors}`;
     say(fit(sub, L.x - B.x - 10, 7), B.x + 6, B.y + 21, subColor, 7);
-    // The pointer: a little white hand nudging toward Leave.
-    // A white pointing hand: cuff, palm and a finger toward the word.
-    const px = L.x + 6 + Math.round(Math.sin(this.clock * 6) * 1.5), py = B.y + 9;
-    box(ctx, ink, px - 1, py, 9, 7); box(ctx, ink, px + 6, py + 1, 4, 3);
-    box(ctx, '#c8c8d8', px, py + 1, 2, 5);
-    box(ctx, '#ffffff', px + 2, py + 1, 4, 5); box(ctx, '#ffffff', px + 6, py + 2, 3, 1);
-    box(ctx, '#d8d8e8', px + 3, py + 4, 3, 1);
-    say(s.regroup ? 'Go now' : 'Leave', L.x + 18, B.y + 17, '#ffffff', 8);
+    const word = s.regroup ? 'Go now' : asking ? 'Leave?' : 'Leave';
+    ctx.font = `bold 7px ${PIXEL_FONT}`;
+    say(word, L.x + Math.round((L.w - ctx.measureText(word).width) / 2), L.y + 11, this.battle ? '#8c98d8' : '#ffffff', 7);
   }
 
   /** The view from a castle tower: sky, sun, far hills in the region's colours, a road and the keep's own roofs below. */

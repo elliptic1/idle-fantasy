@@ -300,3 +300,24 @@ test('Explore This Area, the trip there: arriving (at the spot, or held off by a
     assert.notEqual(world.travelDest?.id, EXPLORE_GO, 'no trip banner left');
   }
 });
+
+test('Leave in a dungeon asks for a second tap, is small, and forgets the first tap after a while (Todd 2026-12-28)', () => {
+  const seed = 7, [{ p }] = dungeonsByRock(seed, 1);
+  const { world, w, step } = makeWorld(seed, openNear(new Chart(seed), p.p, 12));
+  assert.ok(w.enterInterior({ id: p.id, kind: p.kind, name: p.name, region: p.region, p: p.p }));
+  step(3, () => !w.inside.fade);
+  assert.equal(w.inside.plan.kind, 'dungeon');
+  const { bar, leave } = world.barRects!;
+  assert.ok(leave.w * leave.h < bar.w * bar.h * 0.15, 'a small button');
+  const tap = () => { w.battle = null; return world.tap(leave.x + leave.w / 2, leave.y + leave.h / 2); };
+  const leaving = () => !w.inside || w.inside.fade?.kind === 'out';
+  // Outside the button (where the big one was): nothing is asked.
+  world.tap(120, bar.y + 13); world.tap(leave.x + 5, bar.y + bar.h - 1);
+  assert.equal(w.leaveAsked, -Infinity);
+  assert.ok(tap()); assert.ok(!leaving(), 'one tap stays');
+  assert.ok(tap()); assert.ok(!leaving(), 'a jittery double tap stays');
+  w.clock += 3.5;
+  assert.ok(tap()); assert.ok(!leaving(), 'a late second tap only asks again');
+  w.clock += 1;
+  assert.ok(tap()); assert.ok(leaving(), 'the confirming tap leaves');
+});

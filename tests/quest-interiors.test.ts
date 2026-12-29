@@ -303,7 +303,7 @@ test('in game: shrines, landmarks, castles and caves are entered for a quest; th
     for (let k = 0; k < 400 && !W.inside; k++) step();
     assert.ok(W.inside);
     step(20);
-    assert.ok(W.tap(130, 268), 'Leave tapped');
+    assert.ok(W.tap(154, 269), 'Leave tapped');
     assert.equal(sys.byId('t:leave')!.state, 'ready', 'skipping the visit never loses the step');
     step(60);
     assert.equal(W.inside, null, 'out');

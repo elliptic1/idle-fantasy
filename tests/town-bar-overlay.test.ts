@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { canvasToScreen, intersects, placeBand, placeCard, type Rect } from '../src/ui/overlayLayout';
 
 const read = (p: string) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
-const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE = { x: 116, y: 257, w: 60, h: 27 };
+const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE = { x: 137, y: 261, w: 35, h: 17 };
 
 test('canvasToScreen: logical 180x320 px to screen px, each axis scaled on its own, offset by the box', () => {
   const box = { left: 10, top: 20, right: 10 + 360, bottom: 20 + 960 };   // 2x wide, 3x tall
