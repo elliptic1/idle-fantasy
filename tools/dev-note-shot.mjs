@@ -24,13 +24,14 @@ async function run([width, height]) {
   page.setDefaultTimeout(15000);
   const ok = (pass, what) => { if (!pass) bad++; console.log(`${width}x${height}`, pass ? 'ok  ' : 'FAIL', what); };
   page.on('pageerror', e => ok(false, 'page error: ' + e.message));
-  let up = false;
+  let up = false, held = null;   // held: the computer answers the note when this resolves
   const posts = [];
-  await page.route(FAKE + '/**', route => {
+  await page.route(FAKE + '/**', async route => {
     const req = route.request();
     if (req.url().endsWith('/health')) return up ? route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '{"ok":true}' }) : route.abort();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     posts.push({ url: req.url(), headers: req.headers(), body: req.postDataJSON() });
+    await held;
     return up ? route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: '{"ok":true}' }) : route.abort();
   });
   await page.goto(server.resolvedUrls.local[0] + '?qa&hour=11&weather=clear', { timeout: 60000 });
@@ -64,7 +65,7 @@ async function run([width, height]) {
   await page.click('#tool-done');
 
   await page.tap('#dev-note');
-  const input = page.locator('.dev-note textarea'), send = page.locator('.dev-note .px-btn--gold'), status = page.locator('.dev-note [role=status]');
+  const input = page.locator('.dev-note textarea'), send = page.locator('.dev-note .px-btn--gold');
   await input.waitFor();
   await page.waitForTimeout(100);
   ok(await page.evaluate(() => document.activeElement?.tagName === 'TEXTAREA'), 'the tap opens the window with the text field focused');
@@ -81,9 +82,11 @@ async function run([width, height]) {
   await shot('4-window');
 
   await send.click();
-  await page.waitForFunction(() => document.querySelector('.dev-note [role=status]')?.textContent.includes('Tailscale'));
-  ok(await input.inputValue() === 'a wasd dad' && await send.isEnabled(), `a failure keeps the text: "${await status.textContent()}"`);
+  ok(!await input.count(), 'Send closes the window at once');
+  await page.waitForFunction(() => document.getElementById('notice').textContent.includes('Note not sent'));
   await shot('5-failed');
+  await page.tap('#dev-note');
+  ok(await input.inputValue() === 'a wasd dad' && await send.isEnabled(), 'a failure says so and gives the words back');
   await page.keyboard.press('Escape');
   ok(!await input.count(), 'Escape closes it');
   await page.reload({ timeout: 60000 }); await page.locator('#dev-note').waitFor({ state: 'attached', timeout: 60000 });
@@ -92,15 +95,32 @@ async function run([width, height]) {
   ok(await input.inputValue() === 'a wasd dad', 'the draft survives a restart');
 
   up = true;
+  let answer;
+  held = new Promise(res => { answer = res; });
   await send.click();
-  await input.waitFor({ state: 'detached' });
+  ok(!await input.count(), 'and closes while the computer has not answered');
+  for (let i = 0; i < 100 && !posts.length; i++) await page.waitForTimeout(50);
+  ok(posts.length === 1 && !(await page.locator('#notice').textContent()).includes('Note sent'), 'the note is still on its way');
+  answer();
   await page.waitForFunction(() => document.getElementById('notice').textContent.includes('Note sent'));
-  ok(true, 'success closes the window and says so');
+  ok(true, 'success says so');
   await page.waitForTimeout(600); await shot('6-sent');
   const [first, last] = [posts[0], posts.at(-1)], b = last.body;
   ok(posts.length === 1 && last.url === FAKE + '/note' && last.headers['x-idle-fantasy-note'] === '1' && last.headers['content-type'].startsWith('application/json'), 'the request');
   ok(b.text === 'a wasd dad' && b.id && b.id === first.body.id && b.context.platform === 'web' && b.context.version && b.context.place && b.context.level >= 0, `its body ${JSON.stringify(b)}`);
   await page.tap('#dev-note'); ok(await input.inputValue() === '', 'and the draft is gone');
+
+  // An earlier note fails while the next one is being typed: both are kept and the caret stays.
+  held = new Promise(res => { answer = res; });
+  await page.keyboard.type('one'); await send.click();
+  await page.tap('#dev-note'); await page.keyboard.type('two');
+  for (let i = 0; i < 100 && posts.length < 2; i++) await page.waitForTimeout(50);
+  up = false; answer();
+  await page.waitForFunction(() => document.querySelector('.dev-note [role=status]')?.textContent.includes('may have gone through'));
+  await page.keyboard.type('!');
+  ok(await input.inputValue() === 'two!\n\none', `a failure while typing keeps both: ${JSON.stringify(await input.inputValue())}`);
+  await page.keyboard.press('Escape'); await page.tap('#dev-note');
+  ok(await input.inputValue() === 'two!\n\none', 'and they are the draft');
   await page.close();
 }
 try {

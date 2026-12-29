@@ -4,7 +4,7 @@
 // notice is never stacked or repeated within a few seconds, however often its event fires.
 // Pure: no DOM (main.ts draws it).
 
-export interface NoticeLike { title: string; detail: string; tone?: string; gear?: number; tap?: boolean; /** Comes from the world (a discovery, a level-up), not from a tap in a panel: waits behind an open panel. */ world?: boolean }
+export interface NoticeLike { title: string; detail: string; tone?: string; gear?: number; tap?: boolean; /** Comes from the world (a discovery, a level-up), not from a tap in a panel: waits behind an open panel. */ world?: boolean; /** The only answer to a tap (a note to the developer): shown even when it repeats the last one. */ always?: boolean }
 
 export const NOTICE_MS = 2500;
 export const NOTICE_LONG_MS = 3000;   // Todd 2026-12-12: notices retract after about 2.5-3 s
@@ -33,10 +33,11 @@ export class NoticeQueue<N extends NoticeLike = NoticeLike> {
   push(n: N, now: number): N | null {
     const k = keyOf(n);
     if (this.covered && n.world) { this.park(n); return null; }
+    if (n.always && this.current && keyOf(this.current) === k) return this.show(n, now);
     if (this.current && keyOf(this.current) === k) return null;
     if (this.queue.some(q => keyOf(q) === k)) return null;
     const last = this.recent.get(k);
-    if (last !== undefined && now - last < NOTICE_REPEAT_MS) return null;
+    if (!n.always && last !== undefined && now - last < NOTICE_REPEAT_MS) return null;
     if (this.current && now < this.until && now - this.shownAt < NOTICE_MIN_MS) {
       if (this.queue.length >= QUEUE_MAX) this.queue.shift();
       this.queue.push(n);
@@ -73,6 +74,7 @@ export class NoticeQueue<N extends NoticeLike = NoticeLike> {
     this.current = n;
     this.shownAt = now;
     this.until = now + noticeMs(n);
+    if (this.frozenAt !== null) this.frozenAt = now;   // time frozen before it came is not its own
     this.recent.set(keyOf(n), now);
     if (this.recent.size > 32) for (const [k, t] of this.recent) if (now - t >= NOTICE_REPEAT_MS) this.recent.delete(k);
     return n;

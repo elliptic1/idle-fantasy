@@ -1,16 +1,20 @@
 // Note to the developer (Todd 2026-12-28): internal testing builds only, a button under ⋯. Type (or dictate) a note and
-// send it; his computer opens a coding-agent thread with it (tools/dev-notes). main.ts loads this only when the build
-// has VITE_DEV_NOTES_URL, so a store build has none of it. No env access here: tests import it under tsx.
+// send it: the window closes at once, the note goes in the background and a notice says how it ended (Todd 2026-12-28).
+// His computer opens a coding-agent thread with it (tools/dev-notes). main.ts loads this only when the build has
+// VITE_DEV_NOTES_URL, so a store build has none of it. No env access here: tests import it under tsx.
 import { CapacitorHttp } from '@capacitor/core';
 import type { PixelModal } from './pixel';   // type only: pixel.ts pulls in CSS, which tests cannot load
 
 export interface NoteContext { version: string; platform: string; place: string; level: number }
+export interface NoteNotice { title: string; detail: string; tone?: 'boss'; always?: boolean }
 export interface NoteDeps {
   /** Is the computer there? Nothing has been sent if this fails. */
-  ping(o: { url: string; connectTimeout: number; readTimeout: number }): Promise<unknown>;
+  ping(o: { url: string; connectTimeout: number; readTimeout: number }): Promise<{ status: number }>;
   post(o: { url: string; headers: Record<string, string>; data: unknown; connectTimeout: number; readTimeout: number }): Promise<{ status: number; data: unknown }>;
   storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-  notify(n: { title: string; detail: string; tone?: 'boss' }): void;
+  notify(n: NoteNotice): void;
+  /** Resolves when somebody can see the game: a notice shown behind another app would run out unseen. */
+  visible(): Promise<void>;
   context(): NoteContext;
 }
 export type NoteResult = { ok: true } | { ok: false; error: string };
@@ -27,61 +31,98 @@ const field = (data: unknown, key: string) => {
   try { return (typeof data === 'string' ? JSON.parse(data) : data)?.[key] as unknown; } catch { return undefined; }
 };
 
-/** The draft and its sending. The draft is kept until it is sent; `id` stays with its text, so a retry is not doubled. */
+/** A note on its way: what the computer gets. `posted`: it may have it already, under this id. */
+type Outgoing = { id: string; text: string; context: NoteContext; posted?: boolean };
+
+/**
+ * The draft and the notes on their way. Send moves the draft to the outbox (Todd 2026-12-28: nothing waits for the
+ * computer); both are kept, so a note cut off by the app closing goes again (`resume`). A failed note's words come back
+ * to the draft. `id` stays with its text, so a retry is not doubled. `unseen` is a failure he has not been told of yet.
+ */
 export function createDevNote(url: string, deps: NoteDeps) {
-  let text = '', id = '', idFor = '';
+  let text = '', id = '', idFor = '', posted = false, out: Outgoing[] = [], unseen: NoteNotice | null = null;
   try {
     const kept = JSON.parse(deps.storage().getItem(DRAFT_KEY) ?? '{}');
-    text = String(kept.text ?? ''); id = String(kept.id ?? ''); idFor = String(kept.idFor ?? '');
+    text = String(kept.text ?? ''); id = String(kept.id ?? ''); idFor = String(kept.idFor ?? ''); posted = kept.posted === true;
+    if (typeof kept.unseen?.title === 'string' && typeof kept.unseen.detail === 'string') unseen = kept.unseen;
+    if (Array.isArray(kept.out)) out = kept.out.filter((o: Partial<Outgoing> | null) => typeof o?.id === 'string' && typeof o.text === 'string' && !!o.context);
   } catch { /* no storage: the draft lasts as long as the app */ }
+  const left = [...out];   // from an earlier run
   const keep = () => {
-    try { if (text) deps.storage().setItem(DRAFT_KEY, JSON.stringify({ text, id, idFor })); else deps.storage().removeItem(DRAFT_KEY); } catch { /* as above */ }
+    try {
+      if (text || out.length || unseen) deps.storage().setItem(DRAFT_KEY, JSON.stringify({ text, id, idFor, posted, out, unseen }));
+      else deps.storage().removeItem(DRAFT_KEY);
+    } catch { /* as above */ }
   };
   const watchers = new Set<(r: NoteResult) => void>();
-  let sending = false;
 
-  async function post(sent: string): Promise<NoteResult> {
+  /** `maybe`: it may have started all the same. `again`: sending the same words after this is a new note. */
+  async function post(note: Outgoing): Promise<NoteResult & { maybe?: boolean; again?: boolean }> {
+    const before = !!note.posted, unsure = { ok: false, error: NO_ANSWER, maybe: true } as const;
     const base = url.replace(/\/+$/, '');
-    try { await deps.ping({ url: `${base}/health`, connectTimeout: PING_MS, readTimeout: PING_MS }); } catch { return { ok: false, error: UNREACHABLE }; }
+    // Tailscale answers 502 itself when the note service is down.
+    const up = await deps.ping({ url: `${base}/health`, connectTimeout: PING_MS, readTimeout: PING_MS }).then(r => r.status === 200, () => false);
+    if (!up) return before ? unsure : { ok: false, error: UNREACHABLE };
+    note.posted = true; keep();
     try {
       const r = await deps.post({
         url: `${base}/note`,
         headers: { 'Content-Type': 'application/json', 'X-Idle-Fantasy-Note': '1' },
-        data: { id, text: sent, context: deps.context() },
+        data: { id: note.id, text: note.text, context: note.context },
         connectTimeout: SEND_MS, readTimeout: SEND_MS,   // iOS has one timeout and takes connectTimeout for it
       });
       if (r.status === 200 && field(r.data, 'ok') === true) return { ok: true };
-      // 504: it may have started. Sending again after that warning is meant, so it counts as a new note.
-      if (r.status === 504) id = '';
+      // Refused at the door (403), before the computer looked the id up: that says nothing about the first time.
+      if (before && r.status === 403) return unsure;
       const error = r.status === 200 ? undefined : field(r.data, 'error');
-      return { ok: false, error: typeof error === 'string' ? error : `Your computer refused the note (${r.status}).` };
-    } catch { return { ok: false, error: NO_ANSWER }; }
+      // Not the note service's own words (Tailscale's 502): the service may have died with the note started.
+      if (typeof error !== 'string' && (before || r.status >= 500)) return unsure;
+      // 504: it may have started. Sending again after that warning is meant.
+      return { ok: false, error: typeof error === 'string' ? error : `Your computer refused the note (${r.status}).`, maybe: r.status === 504, again: r.status === 504 };
+    } catch { return unsure; }
+  }
+
+  async function deliver(note: Outgoing): Promise<NoteResult> {
+    const { maybe, again, ...result } = { maybe: false, again: false, ...await post(note) };
+    out = out.filter(o => o !== note);
+    if (!result.ok) {
+      // Words written meanwhile stay, with the failed ones after them.
+      if (text.trim()) { text = `${text}\n\n${note.text}`; id = idFor = ''; posted = false; }
+      else { text = idFor = note.text; id = again ? '' : note.id; posted = maybe && !again; }
+    }
+    const open = [...watchers];
+    if (!result.ok && !open.length) unseen = { title: maybe ? 'Was the note sent?' : 'Note not sent', detail: result.error, tone: 'boss', always: true };
+    keep();
+    for (const fn of open) fn(result);
+    if (result.ok) await tell({ title: 'Note sent', detail: 'A new thread is working on it.', always: true });
+    else if (unseen && !open.length) await tell(unseen);
+    return result;
+  }
+
+  async function tell(n: NoteNotice) {
+    await deps.visible();
+    deps.notify(n);
+    if (unseen === n) { unseen = null; keep(); }
   }
 
   return {
     get text() { return text; },
-    get sending() { return sending; },
     setText(next: string) { text = next; keep(); },
-    /** The open window hears how a send ends; with none open, a notice says it. Returns unwatch. */
+    /** The open window hears how a send ends; with none open, a notice says a failure. Returns unwatch. */
     watch(fn: (r: NoteResult) => void) { watchers.add(fn); return () => { watchers.delete(fn); }; },
-    /** null: nothing to send, or one is already on its way. */
+    /** The draft is in the outbox when this returns its promise. null: nothing to send. */
     async send(): Promise<NoteResult | null> {
-      const sent = text;
-      if (sending || !sent.trim()) return null;
-      sending = true;
-      if (idFor !== sent || !id) { id = newId(); idFor = sent; }
+      if (!text.trim()) return null;
+      const same = idFor === text && !!id;
+      const note: Outgoing = { id: same ? id : newId(), text, context: deps.context(), posted: same && posted };
+      out.push(note);
+      text = id = idFor = ''; posted = false;
       keep();
-      const result = await post(sent);
-      sending = false;
-      if (!result.ok) keep();
-      // Words typed while it was on its way stay.
-      if (result.ok && text === sent) { text = id = idFor = ''; keep(); }
-      const open = [...watchers];
-      for (const fn of open) fn(result);
-      if (result.ok) deps.notify({ title: 'Note sent', detail: 'A new thread is working on it.' });
-      else if (!open.length) deps.notify({ title: 'Note not sent', detail: result.error, tone: 'boss' });
-      return result;
+      return deliver(note);
     },
+    /** After a restart: a failure he never saw is told, and notes cut off before an answer go again under their ids (the
+     *  computer does not start one twice). */
+    async resume() { await Promise.all([unseen && tell(unseen), ...left.splice(0).map(deliver)]); },
   };
 }
 
@@ -89,9 +130,16 @@ const ICON = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"
 
 type AppDeps = Pick<NoteDeps, 'notify' | 'context'> & { modal: typeof PixelModal; onTap?(): void };
 
+const visible = () => new Promise<void>(res => {
+  const look = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', look); res(); };
+  document.addEventListener('visibilitychange', look);
+  look();
+});
+
 /** The button, straight after `toggle`, and its window. */
 export function initDevNote(url: string, toggle: HTMLElement, deps: AppDeps) {
-  const note = createDevNote(url, { ...deps, ping: o => CapacitorHttp.get(o), post: o => CapacitorHttp.post(o), storage: () => localStorage });
+  const note = createDevNote(url, { ...deps, ping: o => CapacitorHttp.get(o), post: o => CapacitorHttp.post(o), storage: () => localStorage, visible });
+  void note.resume();
   const button = document.createElement('button');
   button.id = 'dev-note';
   button.type = 'button';
@@ -118,19 +166,19 @@ function openNote(note: ReturnType<typeof createDevNote>, modal: typeof PixelMod
   send.type = 'button';
   send.className = 'px-btn px-btn--gold';
   send.textContent = 'Send';
+  const refresh = () => { send.disabled = !input.value.trim(); };
   send.addEventListener('click', () => {
     note.setText(input.value);
     void note.send();
-    refresh();
+    m.close();   // in the same tap (Todd 2026-12-28); closing unwatches, so a failure shows as a notice
   });
-  const refresh = () => {
-    send.disabled = note.sending || !input.value.trim();
-    input.readOnly = note.sending;   // or words added now would go out again with the first ones
-    if (note.sending) status.textContent = 'Sending\u2026';
-  };
+  // Only an earlier note can end while this window is open. A failed one's words are now at the end of the draft.
   unwatch = note.watch(r => {
-    if (r.ok) { m.close(); return; }
+    if (r.ok) return;
     status.textContent = r.error;
+    const { selectionStart, selectionEnd } = input;
+    input.value = note.text;
+    input.setSelectionRange(selectionStart, selectionEnd);
     refresh();
   });
   input.addEventListener('input', () => { note.setText(input.value); refresh(); });
