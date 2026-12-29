@@ -14,7 +14,7 @@ g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () =>
 (globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
 const { CARD_MS, CARD_QUEUE_MAX, itemCard, LootCards, SUMMARY_MS, summarize } = await import('../src/ui/lootCard');
 const { NOTICE_MS } = await import('../src/notices');
-const { World } = await import('../src/world');
+const { World, hash } = await import('../src/world');
 
 const game = () => { const g = E.newGame(0, 4242); for (const h of g.heroes) h.level = 20; return g; };
 
@@ -157,6 +157,24 @@ test('an auto-sold spare in a chest: the chest opens with its gold, never an ite
   run(6);
   assert.equal(cards.length, 0);
   assert.equal(toasts.length, 0, JSON.stringify(toasts));
+});
+
+// Todd 2026-12-28: a chest opened in a dungeon never opens onto nothing, whatever was in it.
+test('every dungeon chest starts a reveal, a spare sold on the spot included', () => {
+  const { g, W } = lootWorld(8);
+  W.inside = { plan: { name: 'Test Deep', level: 1, region: 0, theme: 'cave' }, floor: 0, poi: { p: W.pos } };
+  W.revealRumours = () => [];
+  let gear = 0;
+  for (let i = 0; i < 40; i++) {
+    W.treasureReveal.cancel(); W.opening = null; W.revealQueue.length = 0;
+    const gold = g.gold;
+    W.interiorChest();
+    if (hash(g.seed, g.chests, 19) % 4 === 0) gear++;
+    assert.ok(g.gold > gold, `chest ${i} paid`);
+    assert.ok(W.opening, `chest ${i} shows it`);
+    assert.equal(W.treasureReveal.opts.reward.kind, 'gold');
+  }
+  assert.ok(gear > 3, `some held gear (${gear})`);
 });
 
 test('a new, better item still gets its reveal card', () => {

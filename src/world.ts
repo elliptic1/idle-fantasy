@@ -563,7 +563,7 @@ interface Inside {
   /** Town and castle life (town-life.ts): activities, secrets, folk, the crier, the rare merchant, castle decor. */
   life: Life | null;
   /** Inside a landmark (landmark-interior.ts): its aim reached (claimed); what claiming it this visit paid, for the moment outside. */
-  hall: { done: boolean; reward?: string } | null;
+  hall: { done: boolean } | null;
   /** A castle, dungeon, cave...: not claimed yet, what the party does in here claims it (claimInside). */
   unclaimed: boolean;
 }
@@ -3807,6 +3807,7 @@ export class World {
 
   /** A visit the app was closed on (suspend, a reload): straight back in, or forgotten once claimed or far behind. */
   private hallAgain() {
+    if (!this.inside) this.tellHall();
     const w = this.game.world!, h = w.hall;
     if (!h) return;
     if (h.due) {
@@ -3814,8 +3815,8 @@ export class World {
       const hall = hallFor(this.game.seed, h);
       w.hall = undefined;
       if (!hall) return;
-      const b = this.payHall(h, hall.aim);
-      this.signals.toast({ title: `Discovered ${h.name}`, detail: `${claimedText(hall.aim)} First discovery · ${xpFloatText(this.game, b.xp, format)}`, tone: 'region' });
+      const b = this.payHall(h, hall.aim);   // (toast only: no reveal for what happened off screen)
+      this.signals.toast({ ...this.hallNews(h.name, claimedText(hall.aim), b), tone: 'region' });
       this.signals.save();
       return;
     }
@@ -3836,16 +3837,45 @@ export class World {
     this.explorer.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now }); this.explorer.mark(q.id, now);
     this.events.emit('landmark_reached', { id: q.id, kind: 'landmark', name: q.name, regionId: q.region });
     markArrival(g, q.id);
-    const b = this.payHall(q, s.plan.hall!.aim);
-    hall.reward = `First discovery · ${xpFloatText(g, b.xp, format)}`;
-    s.note = { text: claimedText(s.plan.hall!.aim), t: 5 };
+    const aim = s.plan.hall!.aim, b = this.payHall(q, aim);
+    g.world!.hallTold = this.hallNews(q.name, `${THEMES[s.plan.theme].label} ·`, b);   // saved: the app may go before the way out
+    // The bar holds about 25 characters: gold that doesn't fit is told by the toast on the way out.
+    const said = claimedText(aim), more = `${said} +${format(b.gd)} G`;
+    s.note = { text: aim !== 'chest' && b.gd && more.length <= 25 ? more : said, t: 5 };
+    if (aim === 'chest') {
+      // The chest shows what was in it (Todd 2026-12-28); tier 1, as the map draws it. (Not counted in g.chests:
+      // the first of those always holds gear, openChest.)
+      tele.chest(g, 'gold', b.gd, 'dungeon');   // [analytics]
+      this.reveal({ tier: 1, chestTier: 1, reward: { kind: 'gold', text: `+${format(b.gd)} gold` }, to: 'gold', p: null }, b.gd);
+    }
     this.signals.sound('victory');
     this.signals.save();
   }
 
-  /** What claiming pays. A natural cave is a discovery like any cave; a landmark pays what it always has; a chest a little gold. */
+  /**
+   * What claiming pays. A natural cave is a discovery like any cave; a landmark pays what it always has; a chest a
+   * little gold. Where the land is outgrown (no XP) the others pay that gold too, faded: no claim is empty (Todd 2026-12-28).
+   */
   private payHall(q: { kind: string }, aim: Aim) {
-    return this.payFind(this.findShare(q.kind === 'landmark' ? XP_MINUTES.first : XP_MINUTES.discover), aim === 'chest' ? HALL_GOLD_SECS : 0);
+    const minutes = this.findShare(q.kind === 'landmark' ? XP_MINUTES.first : XP_MINUTES.discover);
+    const none = aim !== 'chest' && !xpMinutesHere(this.game, minutes);
+    return this.payFind(minutes, aim === 'chest' || none ? HALL_GOLD_SECS : 0, none);
+  }
+
+  /** A claimed landmark's toast: what was found there and what it paid. */
+  private hallNews(name: string, lead: string, { xp, gd }: { xp: number; gd: number }) {
+    const gold = `+${format(gd)} gold`;
+    const paid = !gd ? xpFloatText(this.game, xp, format) : xp > 0 ? `${xpFloatText(this.game, xp, format)}, ${gold}` : gold;
+    return { title: `Discovered ${name}`, detail: `${lead} First discovery · ${paid}` };
+  }
+
+  /** Shows the toast a claim still owes (claimHall), once. */
+  private tellHall() {
+    const w = this.game.world!, t = w.hallTold;
+    if (t === undefined) return;
+    delete w.hallTold;
+    if (typeof t?.title === 'string' && typeof t.detail === 'string') this.signals.toast({ title: t.title, detail: t.detail, tone: 'region' });
+    this.signals.save();
   }
 
   /** At a stop inside a landmark: a look round a room, or what claims the place. */
@@ -3860,8 +3890,7 @@ export class World {
     }
     if (aim === 'chest') {
       s.wait = 1.8;
-      if (s.hall!.done) return;
-      this.signals.sound('chest');
+      if (s.hall!.done) return;   // (the reveal makes the lid's sound)
     } else {
       // Word of a place further out, as a shrine's keeper gives: on the map piece, or from whoever lives here.
       const npc = s.map.npcs[0], from = s.poi.p, map = aim === 'map';
@@ -3951,12 +3980,12 @@ export class World {
    * XP fades with the lands' level gap (xpMinutesHere), first finds too (Todd 2026-12-15: "if it's so easy
    * for you to survive because you're so much more powerful than the monsters, then you shouldn't really
    * get that much experience points for finding the landmarks"). `again`: a repeat visit (resting,
-   * praying) pays its gold faded too.
+   * praying) and an outgrown landmark's inside (payHall) pay their gold faded too.
    */
   private payFind(minutes: number, goldSec = 0, again = false) {
     const g = this.game, xp = xpMinutesHere(g, minutes), gd = goldSec ? Math.ceil(rates(g).gold * goldSec * (again ? landGoldShare(g) : 1)) : 0;
     earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
-    // Inside a landmark the bar and the toast on the way out say it: no label over the party in there.
+    // Inside a landmark there is no label over the party: the chest's reveal, the bar and the toast on the way out say it.
     if (this.inside?.hall) return { xp, gd };
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
     if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
@@ -5926,7 +5955,7 @@ export class World {
       this.interiorWon(b, lvl);
     } else if (b.foe.rare) {
       this.rareBounty(b.foe);
-      this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foes[0].name);
+      this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foes[0].name, null, undefined, true);
     } else if (hash(g.seed, g.totalKills, 77) % 1000 < 10 * (0.75 + 0.5 * perk(g, 2)) * (1 + 0.25 * (n - 1)) * (wild ? WILD_LOOT : 1)) {
       // FF pacing: found gear is rare (0.75% a battle, +0.5% per loot perk); the Armory is the main source.
       // A bigger group is likelier to drop something (+25% per extra member).
@@ -5952,7 +5981,7 @@ export class World {
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
-    this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
+    this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`, null, undefined, true);
     recordKill(g, b.foe.level ?? g.level, b.foes.length);
     for (const m of b.foes) if (m.look.species) winMonster(g, m.look.species);   // [t416u]
     const lair = this.walkChart.pois.find(q => q.id === id);
@@ -5973,8 +6002,9 @@ export class World {
     const r = loot(g, slot, tier);
     tele.itemFound(g, slot, tier, r, source);   // [analytics]
     // Todd (2026-12-11): an item no better than what that hero has (worn or waiting on the Heroes screen) is sold
-    // on the spot (economy.ts loot()). That is not news: no card, no banner, no "sold" text. A chest
-    // still opens and shows its gold like any gold chest; a battle drop just ticks the gold counter.
+    // on the spot (economy.ts loot()). That is not news: no card, no banner, no "sold" text. A container
+    // or prize seen opened or won (fromChest) still opens and shows its gold like any gold chest, never
+    // onto nothing (Todd 2026-12-28); a random battle drop just ticks the gold counter.
     if (r.gold > 0) {
       if (fromChest) this.reveal({ tier: chestTier, chestTier, reward: { kind: 'gold', text: `+${format(r.gold)} gold` }, to: 'gold', p: at }, r.gold);
       else this.signals.collected?.('gold');
@@ -7726,6 +7756,12 @@ export class World {
     return true;
   }
 
+  /** The map's chest a landmark's reveal is opening now, if one is. */
+  private hallChest() {
+    const s = this.inside;
+    return this.opening && !this.opening.p && s?.hall && s.plan.hall!.aim === 'chest' ? s.map.chests[0] : undefined;
+  }
+
   /**
    * The treasure reveal's banner and fly-in (screen space). A chest that has no spot on the map (a
    * battle drop, a dungeon hoard) pops right in front of the party.
@@ -7734,9 +7770,13 @@ export class World {
     const o = this.opening;
     if (!o) return;
     if (!o.p || this.inside) {
-      const ctx = this.ctx;
+      const ctx = this.ctx, c = this.hallChest(), cam = this.inside?.cam;
       ctx.save();
-      ctx.translate(VIEW_X + 12, this.inside ? 168 : PARTY_Y - 18);
+      // A landmark's own chest opens where it stands (the map's 0.5 size under IN_ZOOM), not mid-screen.
+      if (c && cam) {
+        ctx.translate((cam.ox + (c.x + 0.5) * TILE) * IN_ZOOM, (cam.oy + (c.y + 1) * TILE - 1 - this.liftAt(c.x, c.y)) * IN_ZOOM);
+        ctx.scale(0.5 * IN_ZOOM, 0.5 * IN_ZOOM);
+      } else ctx.translate(VIEW_X + 12, this.inside ? 168 : PARTY_Y - 18);
       this.treasureReveal.drawChest(ctx, o.tier);
       ctx.restore();
     }
@@ -8575,9 +8615,7 @@ export class World {
     if (hall.done) {
       // Claimed is the journal's to keep: no progress record (they are capped, and dungeons need theirs).
       if (w.interiors) delete w.interiors[q.id];
-      if (hall.reward) {
-        if (!away) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${THEMES[s.plan.theme].label} · ${hall.reward}`, tone: 'region' });
-      }
+      if (!away) this.tellHall();   // (away: told on return, hallAgain)
     } else if (away && s.fade?.kind !== 'out') w.hall = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p };
     else this.explorer.mark(q.id, Date.now());   // left early (Leave): not claimed, and not gone straight back into (hallLeft)
     this.signals.save();
@@ -9050,7 +9088,7 @@ export class World {
         prog.h = day;
         this.signals.sound('chest');
         const lvl = encounterLevel(this.placeLevel, partyPower(g));
-        if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`);
+        if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`, null, undefined, true);
         else {
           const gold = liveGold(g, chestGold(g, 0.5));
           earnGold(g, gold, 'castle');
@@ -9080,7 +9118,7 @@ export class World {
     this.signals.sound('chest');
     const hidden = s.map.rooms?.some(r => r.hidden && s.map.chests[i].x >= r.x && s.map.chests[i].x < r.x + r.w && s.map.chests[i].y >= r.y && s.map.chests[i].y < r.y + r.h);
     const lvl = encounterLevel(this.placeLevel, partyPower(g));
-    if (hidden || hash(g.seed, hashId(s.plan.id), 31 + i) % 3 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, hashId(s.plan.id), 41 + i))), `${hidden ? 'A hidden chest' : 'A chest'} in ${s.plan.name}`);
+    if (hidden || hash(g.seed, hashId(s.plan.id), 31 + i) % 3 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, hashId(s.plan.id), 41 + i))), `${hidden ? 'A hidden chest' : 'A chest'} in ${s.plan.name}`, null, undefined, true);
     else {
       const gold = liveGold(g, chestGold(g, CASTLE_CHEST_GOLD));
       earnGold(g, gold, 'castle');
@@ -9293,7 +9331,7 @@ export class World {
       const xp = xpMinutesHere(g, p.xpMin);
       if (xp > 0) { earnXp(g, xp, 'castle'); this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: '#9ff0c8', age: 0.15, x: 0, y: 9 }); parts.push(`+${format(xp)} XP`); }
     }
-    if (p.item) { this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), 77 + g.chests))), `${why}, ${s.plan.name}`); parts.push('a find'); }
+    if (p.item) { this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), 77 + g.chests))), `${why}, ${s.plan.name}`, null, undefined, true); parts.push('a find'); }
     if (p.rep) this.gainRep(p.rep, 'activity');
     if (p.rest) {
       const now = Date.now(), until = now + p.rest * 60_000;
@@ -9449,7 +9487,7 @@ export class World {
           takeChest(prog, sp.chest);
           this.signals.sound('chest');
           const lvl = encounterLevel(this.placeLevel, partyPower(this.game));
-          this.dropLoot(Math.max(1, lootTier(lvl, hash(this.game.seed, hashId(s.plan.id), k))), `${name} found a chest ${sp.name}`);
+          this.dropLoot(Math.max(1, lootTier(lvl, hash(this.game.seed, hashId(s.plan.id), k))), `${name} found a chest ${sp.name}`, null, undefined, true);
         }
       }
       if (n === spots.length && !prog.xr) {
@@ -9650,7 +9688,7 @@ export class World {
     g.chests++;
     const lvl = this.interiorLevel();
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
-    if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
+    if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`, null, undefined, true);
     else {
       const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * 0.8 * (1 + 0.25 * this.depth())));
       earnGold(g, gold, 'dungeon_chest');
@@ -9733,7 +9771,7 @@ export class World {
       earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon', livingOf(g));
       g.chests++;
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0.15, x: 0, y: 9 });
-      this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);
+      this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`, null, undefined, true);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
       this.events.emit('boss_defeated', { id: s.plan.id, name: b.foe.name, regionId: s.plan.region, sea: false, level: lvl, dungeon: s.plan.id });
       this.events.emit('dungeon_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region, theme: s.plan.theme, floors: s.plan.floors });
@@ -9937,7 +9975,7 @@ export class World {
       const xp = xpMinutesHere(g, p.xpMin);
       if (xp > 0) { earnXp(g, xp, 'activity'); this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: '#9ff0c8', age: 0.15, x: 0, y: 9 }); parts.push(`+${format(xp)} XP`); }
     }
-    if (p.item) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), DAY() + 311))), out.note ?? `A find in ${s.plan.name}`);
+    if (p.item) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), DAY() + 311))), out.note ?? `A find in ${s.plan.name}`, null, undefined, true);
     if (p.rep) this.gainRep(p.rep, 'activity');
     // The bar's second line is short: the place's own note (the gold and XP float up on their own), else the sums.
     const note = mapNote ?? out.note ?? parts.join(' ');
@@ -10022,7 +10060,7 @@ export class World {
       const name = heroNames[who.i] ?? 'The party';
       this.signals.sound('chest');
       if (hash(g.seed, hashId(s.plan.id), 77 + k) % 4 === 0) {
-        this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), 91 + k))), `${name} found a secret stash`);
+        this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), 91 + k))), `${name} found a secret stash`, null, undefined, true);
       } else {
         const gold = liveGold(g, chestGold(g, 0.6));
         earnGold(g, gold, 'explore');
@@ -10066,7 +10104,7 @@ export class World {
       const xp = xpMinutesHere(g, res.xpMin);   // daily town games: fade in outgrown lands
       if (xp > 0) { earnXp(g, xp, 'activity'); this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: '#9ff0c8', age: 0.15, x: 0, y: 9 }); parts.push(`+${format(xp)} XP`); }
     }
-    if (res.item) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + k))), `${ACTIVITY_PRIZE[a.kind]} in ${s.plan.name}`);
+    if (res.item) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + k))), `${ACTIVITY_PRIZE[a.kind]} in ${s.plan.name}`, null, undefined, true);
     if (res.win) this.gainRep(REP_GAIN.activity, 'activity');
     this.signals.sound(res.win ? 'victory' : 'coin');
     s.note = { text: `${res.win ? 'Won!' : 'Nice try!'} ${parts.join(' ')}`.trim(), t: 3 };
@@ -10132,7 +10170,7 @@ export class World {
     const gold = liveGold(g, chestGold(g, 1 + 0.25 * tier));
     earnGold(g, gold, 'castle');
     this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
-    if (hash(g.seed, hashId(s.plan.id), day) % 5 < 2) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + 1))), `The royal chest of ${s.plan.name}`);
+    if (hash(g.seed, hashId(s.plan.id), day) % 5 < 2) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + 1))), `The royal chest of ${s.plan.name}`, null, undefined, true);
     say('The royal chest swings open. "For the crown’s friends," says the treasurer.');
     this.signals.save();
   }
@@ -10206,7 +10244,8 @@ export class World {
       ctx.restore();
     } });
     const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
-    m.chests.forEach((c, i) => { if (c.x >= x0 - 1 && c.y >= y0 - 1 && c.x <= x0 + W / Z / TILE + 3 && c.y <= y0 + H / Z / TILE + 4) at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, s.hall ? s.hall.done : oneFloor ? chestTaken(prog, i) : !!(bits & 1 << i), 1 + s.floor, true)); });
+    const opening = this.hallChest();   // drawn by its reveal (drawOpening)
+    m.chests.forEach((c, i) => { if (c !== opening && c.x >= x0 - 1 && c.y >= y0 - 1 && c.x <= x0 + W / Z / TILE + 3 && c.y <= y0 + H / Z / TILE + 4) at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, s.hall ? s.hall.done : oneFloor ? chestTaken(prog, i) : !!(bits & 1 << i), 1 + s.floor, true)); });
     const qv = s.quest;
     const ring = m.sparring?.[0];
     // GB-135: townsfolk face the camera, and turn to the party when it comes over (or is talking to them).

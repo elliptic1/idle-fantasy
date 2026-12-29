@@ -62,14 +62,14 @@ search: for (let r = 2; r < 40; r++) for (let y = -r; y <= r; y++) for (let x = 
 }
 
 function play(q: Site, g = fresh()) {
-  const toasts: string[] = [], reached: string[] = [];
-  const sig = new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string }) => toasts.push(n.title) : () => {} }) as never;
+  const toasts: string[] = [], reached: string[] = [], details: string[] = [], sounds: string[] = [];
+  const sig = new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string; detail?: string }) => { toasts.push(n.title); details.push(`${n.title}: ${n.detail}`); } : k === 'sound' ? (x: string) => sounds.push(x) : () => {} }) as never;
   const w = new World({ width: 0, height: 0, getContext: () => stub } as never, g, sig), W = w as unknown as Record<string, any>;
   w.events.on('landmark_reached', e => reached.push(e.id));
   const quiet = () => { W.battle = null; W.enemy = null; W.treasure = null; W.nextEnemy = W.nextChest = 1e9; };
   const step = (secs: number, until: () => boolean = () => false) => { let t = 0; while (t < secs && !until()) { quiet(); w.update(DT, 0); t += DT; } return t; };
   const go = (p: V3) => { g.world!.vehicles = { m: 1 }; w.jump(p, tangent(p, bearingTo(p, q.p))); quiet(); W.pauseUntil = 0; };
-  return { g, w, W, step, go, quiet, toasts, reached };
+  return { g, w, W, step, go, quiet, toasts, reached, details, sounds };
 }
 const xp = (g: E.Game) => E.partyLevel(g) * 1e9 + g.heroes.reduce((a, h) => a + (h.xp ?? 0), 0);
 
@@ -90,7 +90,20 @@ for (const aim of ['rooms', 'chest', 'map', 'talk'] as Aim[]) test(`aim ${aim}: 
   assert.equal(W.explorer.known(q.id), false, 'not claimed at the door');
   assert.deepEqual(s.reached, []);
   const inside = W.inside, before = xp(g), gold = g.gold, heard = g.world!.rumored?.length ?? 0;
+  s.sounds.length = 0;
   const claimed = s.step(HALL_MAX, () => W.explorer.known(q.id));
+  const paid = g.gold;
+  let found = '';
+  if (aim === 'chest') {
+    // Todd 2026-12-28: the chest has to show what came out of it.
+    found = `+${E.format(g.gold - gold)} gold`;
+    assert.ok(W.opening, 'the chest opens on screen');
+    assert.deepEqual(W.treasureReveal.opts?.reward, { kind: 'gold', text: found });
+    for (let i = 0; i < 40; i++) { s.quiet(); s.w.update(DT, 0); s.w.draw(); }   // drawn at the map's own chest
+    s.step(10, () => !W.revealing);
+    assert.equal(W.revealing, false, 'the reveal finishes');
+    assert.equal(s.sounds.filter(x => x === 'chest').length, 1, 'one lid sound');
+  }
   assert.equal(W.inside, inside, 'claimed inside, not on the way in or out');
   assert.ok(inside.time < HALL_MAX * 0.7, `by its aim, not the time limit (${inside.time.toFixed(0)} s)`);
   if (aim === 'rooms') assert.equal(g.world!.interiors![q.id].hr, (1 << inside.map.hall.rooms.length) - 1, 'every room looked into');
@@ -104,13 +117,74 @@ for (const aim of ['rooms', 'chest', 'map', 'talk'] as Aim[]) test(`aim ${aim}: 
   assert.equal(W.inside, null, 'back outside');
   assert.ok(tiles(W.pos, q.door) < 6 && !W.chart.blocked(W.pos), 'at its door');
   assert.equal(W.arrival, null, 'the scene is not played again on the way out');
-  assert.ok(arrivalSeen(g, q.id)); assert.ok(s.toasts.includes(`Discovered ${q.name}`));
+  assert.ok(arrivalSeen(g, q.id)); assert.equal(s.toasts.filter(x => x === `Discovered ${q.name}`).length, 1);
+  if (aim === 'chest') assert.equal(g.gold, paid, 'paid once, at the claim');
+  if (aim === 'chest') assert.ok(s.details.some(x => x.startsWith(`Discovered ${q.name}:`) && x.includes(found)), s.details.join(' | '));
   assert.equal(g.world!.interiors?.[q.id], undefined, 'no record left over');
   assert.equal(g.world!.inside, undefined);
   // Claimed once: not gone into again, and the party walks on.
   s.step(40);
   assert.equal(W.inside, null); assert.deepEqual(s.reached, [q.id]);
   assert.ok(tiles(W.pos, q.door) > 5, 'walks on');
+});
+
+for (const aim of ['rooms', 'chest', 'map', 'talk'] as Aim[]) test(`aim ${aim} in an outgrown land: no XP, so the claim pays gold and says so`, () => {
+  const q = byAim.get(aim)!, s = play(q), { W, g } = s;
+  for (const h of g.heroes) h.level = 90;
+  s.go(q.door); s.step(20, () => !!W.inside);
+  assert.ok(W.inside);
+  const gold = g.gold;
+  s.step(HALL_MAX, () => W.explorer.known(q.id));
+  assert.equal(E.xpMinutesHere(g, 60), 0, 'really outgrown');
+  assert.ok(g.gold > gold, 'never an empty claim');
+  const found = `+${E.format(g.gold - gold)} gold`;
+  s.step(60, () => !W.inside);
+  const said = s.details.find(x => x.startsWith(`Discovered ${q.name}:`))!;
+  assert.ok(said?.includes(found), said);
+  assert.doesNotMatch(said, /too easy|No XP/);
+});
+
+test('a chest visit finished while the app was away pays its gold and says so', () => {
+  const q = byAim.get('chest')!, g = fresh();
+  g.world!.hall = { id: q.id, kind: 'landmark', name: q.name, region: q.region, p: q.p, due: 1 }; g.world!.p = q.door;
+  const gold = g.gold, s = play(q, g);
+  s.step(1);
+  assert.ok(g.gold > gold);
+  const said = s.details.find(x => x.startsWith(`Discovered ${q.name}:`))!;
+  assert.ok(said?.includes(`+${E.format(g.gold - gold)} gold`), said);
+  assert.equal(s.W.opening, null, 'no reveal for what happened off screen');
+});
+
+// The claim pays inside; its toast is for the way out. The app gone in between: told on return, not paid again.
+for (const how of ['suspended', 'reloaded'] as const) test(`a chest claimed, then the app ${how} before the party is out: told once, paid once`, () => {
+  const q = byAim.get('chest')!, a = play(q);
+  a.go(q.door); a.step(20, () => !!a.W.inside);
+  const before = a.g.gold;
+  a.step(HALL_MAX, () => a.W.explorer.known(q.id));
+  assert.ok(a.W.inside, 'still in there');
+  const gold = a.g.gold, found = `+${E.format(gold - before)} gold`;
+  assert.ok(gold > before);
+  let s = a;
+  if (how === 'suspended') { a.w.suspend(); assert.equal(a.W.inside, null); offlineWalk(a.g, 5, 1e12); a.w.resync(); }
+  else s = play(q, E.readSave(JSON.stringify(a.g), a.g.stamp));
+  const told = () => s.details.filter(x => x.startsWith(`Discovered ${q.name}:`));
+  s.step(20, () => told().length > 0);
+  assert.equal(told().length, 1, s.details.join(' | '));
+  assert.ok(told()[0].includes(found), told()[0]);
+  s.step(10);
+  assert.equal(told().length, 1, 'once');
+  assert.equal(s.g.gold, gold, 'paid exactly once');
+  assert.equal(s.g.world!.hallTold, undefined);
+});
+
+test('a damaged owed toast is dropped, not shown', () => {
+  for (const bad of [null, 7, 'x', {}, { title: 1, detail: 'a' }]) {
+    const g = fresh(); (g.world as any).hallTold = bad;
+    const s = play(open!, E.readSave(JSON.stringify(g), g.stamp));
+    s.step(1);
+    assert.equal(s.g.world!.hallTold, undefined);
+    assert.ok(s.details.every(x => !x.includes('undefined')), s.details.join(' | '));
+  }
 });
 
 test('a natural cave: the party goes in, claims it as a place of its own, and it is on the Map', () => {

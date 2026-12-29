@@ -54,6 +54,10 @@ try {
       await page.waitForFunction(aim => { const w = window.__idle.world, s = w.inside; if (!s) return false; const n = w.progress().hr ?? 0; return aim === 'rooms' ? [0, 1, 2, 3].filter(i => n & 1 << i).length >= 2 && s.wait > 0 : aim === 'chest' ? s.goal?.kind === 'stop' && s.route.length < 3 && s.stop > 0 : s.hall.done && s.bubble; }, aim, { timeout: 60000, polling: 50 });
       await page.waitForTimeout(250);
       const f = `${out}/${key}.png`; await page.screenshot({ path: f }); console.log(f, q.name);
+      if (aim === 'chest') {   // and the reveal, its prize showing
+        await page.waitForFunction(() => { const w = window.__idle.world; return w.opening && w.treasureReveal.t >= 1.6 && w.treasureReveal.t <= 2; }, null, { timeout: 60000, polling: 30 });
+        const o = `${out}/${key}-open.png`; await page.screenshot({ path: o }); console.log(o, q.name);
+      }
       await page.waitForFunction(() => !window.__idle.world.inside, null, { timeout: 60000, polling: 200 });
       console.log('  out again, claimed:', await page.evaluate(id => window.__idle.world.explorer.known(id), q.id));
     } catch (e) { code = 1; console.error(key, q.name, e.message.split('\n')[0]); console.error('  ', await page.evaluate(id => { const w = window.__idle.world, s = w.inside; return JSON.stringify({ inside: s?.plan.name, t: s?.time, stop: s?.stop, wait: s?.wait, route: s?.route?.length, goal: s?.goal, done: s?.hall?.done, known: w.explorer.known(id), arrival: w.arrival?.id, arrived: w.arrivedAt, enemy: w.enemy?.name, battle: !!w.battle, resting: w.resting, clock: w.clock, pause: w.pauseUntil }); }, q.id)); await page.evaluate(() => { window.__idle.world.inside = null; window.__idle.game.world.inside = undefined; }); }

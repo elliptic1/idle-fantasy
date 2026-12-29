@@ -76,6 +76,8 @@ export interface WorldSave {
    * time away finishes the visit (offline.ts), a short break and the party walks straight back in (world.ts).
    */
   hall?: { id: string; kind: PoiKind; name: string; region: number; p: V3; /** Finished while away: in the journal, its reward still to be paid. */ due?: 1 };
+  /** A landmark claimed inside, its toast still to be shown: on the way out, or on return if the app went first. */
+  hallTold?: { title: string; detail: string };
   /**
    * Seconds away (the app closed) spent inside a dungeon, not yet played: the offline walk adds them
    * (it never walks from inside), the next start plays them live (main.ts catchUpDungeon). Away
