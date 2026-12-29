@@ -200,7 +200,7 @@ function sanitize(st: QuestSave, now: number): QuestSave {
     // Old spines (v1, "The Sideways Star", 12 chapters) keep their number until start() places the
     // party on the current story (placeOnStory); the clamp only guards garbage.
     chapter: Math.max(0, Math.min(sy.v === STORY_SPINE ? MAIN.length : 12, Math.floor(sy.chapter))), done: sy.done === true, beats: strs(sy.beats, 100),
-    ...(isNum(sy.v) ? { v: sy.v } : {}), ...(isNum(sy.road) ? { road: sy.road } : {}), ...(isV3(sy.from) ? { from: sy.from } : {}), ...(isNum(sy.placed) ? { placed: sy.placed } : {}),
+    ...(isNum(sy.v) ? { v: sy.v } : {}), ...(isNum(sy.road) ? { road: sy.road } : {}), ...(isV3(sy.from) ? { from: sy.from } : {}), ...(isNum(sy.placed) ? { placed: sy.placed } : {}), ...(sy.heart ? { heart: 1 as const } : {}),
   } : d.story;
   st.side = st.side && typeof st.side === 'object' ? st.side : {};
   for (const [k, v] of Object.entries(st.side)) if (v !== 'offered' && v !== 'active' && v !== 'done') delete st.side[k];
@@ -271,6 +271,7 @@ export class QuestSystem {
     this.rollover();
     this.placeOnStory();
     this.migrateVehicles();
+    this.reopenEnding();
     this.ensureStory();
     this.layRoad();
     if (this.mainQuest) this.dropMovedArmories(this.mainQuest);
@@ -656,6 +657,8 @@ export class QuestSystem {
    * A dungeon step whose dungeon the party has already cleared (beaten live before the step came up,
    * or a credit lost to an older build) is done: the party is never sent to a finished place, where
    * nothing could complete it and it walked into the door again and again (Todd 2026-12-13).
+   * Not the Starforge: it opens again, and the story ends only with the Heart beaten for it (Todd 2026-12-28:
+   * "immediately my quest ended ... I hadn't finished the actual game yet"). An earlier win there is taken back.
    */
   syncCleared() {
     const ints = this.game.world?.interiors;
@@ -663,8 +666,41 @@ export class QuestSystem {
     for (let guard = 0; guard < 8; guard++) {
       const q = this.st.quests.find(x => { const o = x.state === 'active' ? current(x) : undefined; return o?.kind === 'dungeon' && !!o.targetId && !!ints[o.targetId]?.b; });
       if (!q) return;
+      if (q.source === 'story' && current(q)!.targetId === STARFORGE_ID) { this.wakeHeart(); continue; }
       this.bump(q, 1, false);
     }
+  }
+
+  /** The Hollow Heart itself waits in the Starforge again (no echo of it); a round already finished starts over, captains and all. */
+  private wakeHeart() {
+    const r = this.game.world?.interiors?.[STARFORGE_ID];
+    if (!r) return;
+    if (r.rb) { r.f = 0; delete r.mf; delete r.lk; }
+    delete r.b; delete r.rb; delete r.rd;
+  }
+
+  /**
+   * Once per save: a story that ended on an old win, the party only just inside the nine halls and the Heart in them
+   * not beaten, gets its last step back. (Those halls are layout `lv` 2, starforge-interior.ts FORGE_REV. Only such
+   * saves have them on record here: the builds before this one that had them went to internal testing alone. `rd`: walked in again since; a save closed in
+   * the old forge right after a true win gets `lv` on load, but no `rd`.)
+   */
+  private reopenEnding() {
+    const s = this.st.story, r = this.game.world?.interiors?.[STARFORGE_ID], m = MAIN[MAIN.length - 1], id = `main:${m.n}`;
+    if (s.heart) return;
+    s.heart = 1;
+    const open = this.byId(id);
+    if (!r || (r.lv ?? 1) < 2 || r.rd === undefined || r.rb || !(open ? open.state === 'ready' : s.done)) return;
+    this.wakeHeart();
+    const leg = this.route[m.n - 1], steps = m.steps.map(x => this.mainStep(x, leg));
+    const q = open ?? makeQuest(id, 'story', 'story', m.title, m.blurb, Math.max(0, Math.floor(this.world.levelAt(leg.site.p))), steps, { ...m.reward });
+    q.state = 'active'; q.step = q.steps.length - 1; q.have = 0;
+    s.done = false; s.chapter = m.n - 1; s.road = STORY_ROAD;
+    this.st.completedQuests = this.st.completedQuests.filter(x => x !== id);
+    const again = [beatId(m.n, m.steps.length - 1), beatId(m.n, 'outro')];
+    s.beats = s.beats.filter(b => !again.includes(b));
+    this.st.pendingBeats = this.st.pendingBeats.filter(b => !again.includes(b));
+    if (!open) this.issue(q, true);
   }
 
   /** Main quests are never gated on Renown any more (the distance rings gate them); kept for the UI. */

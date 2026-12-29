@@ -104,6 +104,8 @@ export interface StoryState {
   road?: number;
   /** Set when an older save was placed on the new story by its location and power. */
   placed?: number;
+  /** Checked once for an ending that came before the Hollow Heart was beaten (engine.ts reopenEnding). */
+  heart?: 1;
 }
 export const STORY_SPINE = 2;
 /** 2 = the road winds round the whole globe (2026-12-22). */

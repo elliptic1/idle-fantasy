@@ -11,6 +11,7 @@ import { freshWorld } from '../src/bigworld/migrate';
 import { ihash } from '../src/bigworld/noise';
 import { placeById, placesOf, STARFORGE_ID, STORY_TURNS, storyPath } from '../src/bigworld/places';
 import { angle, norm, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
+import { FORGE_REV } from '../src/bigworld/starforge-interior';
 import { FORGE_TOWNS_MIN, FORGE_TOWNS_R, forgeTowns, legStops, storyRoute, straightRoute, wayRound } from '../src/bigworld/story-route';
 import type { QuestWorld, StoryDest } from '../src/quests/adapter';
 import { QuestSystem } from '../src/quests/engine';
@@ -175,5 +176,51 @@ test('a save already on the last quest gets the towns once, before the forge; on
   const near = walk(leg.site.p, tangent(leg.site.p, start), 20_000).p;
   for (const [step, at] of [[1, near], [2, leg.site.p]] as [number, V3][]) {
     assert.equal(system(save(seed, 8, { road: STORY_ROAD }, [old(step)], at), at).sys.mainQuest!.steps.length, 3);
+  }
+});
+
+// ---- the ending (Todd 2026-12-28: "I'm in the Star Forge and immediately my quest ended ... I hadn't finished the actual game yet")
+const forgeRec = (g: E.Game) => g.world!.interiors![STARFORGE_ID] as Record<string, unknown>;
+/** The Heart beaten in the halls, as world.ts interiorWon does it. */
+function beatHeart(g: E.Game, world: QuestWorld) {
+  Object.assign(forgeRec(g), { b: 2, rd: 1, rb: 1 });
+  (world.events as EventBus).emit('dungeon_cleared', { id: STARFORGE_ID, regionId: 0 } as never);
+}
+
+test('an earlier win in the Starforge does not end the story: the Heart is to be beaten when the story gets there', () => {
+  const seed = 7, start = storyRoute(seed)[7].site.p;
+  for (const [before, mf] of [[{ f: 4, c: [3], b: 5, m: 1 }, undefined], [{ f: 2, c: [3], b: 5, lv: FORGE_REV, rd: 1, mf: 3 }, 3], [{ f: 8, c: [3], b: 5, lv: FORGE_REV, rd: 1, rb: 1, mf: 255 }, undefined]] as const) {
+    const g = save(seed, 8, { road: STORY_ROAD }, [], start);
+    g.world!.interiors = { [STARFORGE_ID]: { at: 1, ...structuredClone(before) } } as never;
+    const { sys, world } = system(g, start), q = sys.mainQuest!;
+    while (q.steps[q.step]?.kind === 'reach') { world.at = q.steps[q.step].p!; sys.tick(); }
+    for (let k = 0; k < 5; k++) sys.tick();
+    assert.equal(q.state, 'active'); assert.equal(q.steps[q.step].kind, 'dungeon');
+    assert.ok(!sys.st.pendingBeats.includes('m9:s2'));
+    const r = forgeRec(g);
+    assert.ok(!r.b && !r.rb && r.rd === undefined, 'the Heart itself, not an echo'); assert.equal(r.mf, mf);
+    beatHeart(g, world); sys.tick();
+    assert.equal(q.state, 'ready'); assert.ok(sys.claim(q.id)); assert.ok(sys.st.story.done && sys.st.pendingBeats.includes('m9:outro'));
+    sys.tick(); assert.ok(forgeRec(g).b, 'and stays beaten');
+  }
+});
+
+test('a story that ended early gets its last step back, once; one that ended with the Heart, or before the halls, does not', () => {
+  const seed = 7, at = storyRoute(seed)[8].site.p;
+  const ended = (rec: object, story: object = {}) => {
+    const g = save(seed, 9, { road: STORY_ROAD, done: true, beats: ['m9:s1', 'm9:s2', 'm9:outro'], ...story }, [], at);
+    g.world!.interiors = { [STARFORGE_ID]: { f: 1, c: [1], at: 1, b: 5, ...rec } } as never;
+    return g;
+  };
+  const g = ended({ lv: FORGE_REV, rd: 1, mf: 1 }), { sys, world } = system(g, at), q = sys.mainQuest!;
+  assert.equal(q.steps[q.step].kind, 'dungeon'); assert.equal(sys.st.story.done, false); assert.equal(sys.tracked, q);
+  sys.tick(); assert.equal(q.state, 'active'); assert.equal(forgeRec(g).mf, 1, 'captains already beaten stay so');
+  const again = system(E.readSave(JSON.stringify(g), 1e12), at).sys;
+  assert.equal(again.mainQuest!.step, q.step); assert.equal(again.st.story.heart, 1);
+  beatHeart(g, world);
+  assert.ok(sys.st.pendingBeats.includes('m9:s2')); sys.claim(q.id); assert.ok(sys.st.pendingBeats.includes('m9:outro') && sys.st.story.done);
+  for (const [rec, story] of [[{ lv: FORGE_REV, rd: 1, rb: 1 }, {}], [{}, {}], [{ lv: FORGE_REV }, {}], [{ lv: FORGE_REV, rd: 1 }, { heart: 1 }]]) {
+    const s = system(ended(rec, story), at).sys;
+    assert.equal(s.mainQuest, null); assert.ok(s.st.story.done);
   }
 });
