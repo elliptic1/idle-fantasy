@@ -62,6 +62,9 @@ export class LookAround {
   }
   release() { this.held = false; this.goBack(); }
 
+  /** The chase camera faces the view's way now (world.ts lookTap): no turn is left, only the tilt. */
+  faced() { this.yaw = 0; this.stay(); }
+
   /** Back at rest at once, the button let go: the overworld is not drawn from here on (an interior). */
   drop() { this.held = false; this.yaw = this.pitch = 0; this.lift = 1; this.stay(); }
 

@@ -14,6 +14,7 @@ import { homeOf, placesOf } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { peekStructure } from '../src/bigworld/structures';
 import { colAt, pxAt, rowAt } from '../src/bigworld/view3d';
+import { YAW_PX } from '../src/bigworld/lookaround';
 import { vitalsOf } from '../src/vitals';
 
 const stub: any = new Proxy(function () {}, {
@@ -293,4 +294,55 @@ test('up high a landmark is walked to as well', () => {
   for (let i = 0; i < 3; i++) s.w.draw();
   const at = s.seen();
   walksTo(s, q, at.x, at.mid, 'from the hilltop');
+});
+
+// Todd 2026-12-29: "when I'm looking around ... if I see a landmark or something, I think I should be able to tap on
+// it and send my party there."
+for (const [what, yawPx, pitchPx] of [['to the side', 110, 0], ['behind', 225, 0], ['to the left, tilted down a little', -140, 12]] as const) {
+  test(`looking around: a landmark ${what} is tapped, and the camera follows from the way the view faced`, () => {
+    const q = landmark("The Giant's Chair"), s = scene(q, 25), { w, W } = s;
+    const draw = (n: number) => { for (let i = 0; i < n; i++) { W.clock += DT; w.draw(); s.quiet(); } };
+    // The party faces so that the look's turn brings the landmark into view.
+    const p = w.pos, to = tangent(p, [q.p[0] - p[0], q.p[1] - p[1], q.p[2] - p[2]]);
+    w.jump(p, turn(p, to, -yawPx * YAW_PX)); s.quiet(); draw(3);
+    w.lookPress(); w.lookDrag(yawPx, pitchPx); draw(40);
+    const at = s.seen(), before = w.viewUp;
+    assert.ok(Math.abs(at.x - 90) < 20, `it is in view: ${at.x.toFixed(0)}`);
+    assert.equal(w.lookTap(at.x, at.mid - Math.round(W.lift), CSS), 'go');
+    assert.equal(w.destination?.id, q.id);
+    assert.equal(w.steerHold, null);
+    assert.equal(s.walks(), 1);
+    w.lookRelease();
+    // No swing back to the old heading: the landmark stays in view from the first frame on.
+    assert.ok(angle(before, w.viewUp) < 0.02, 'the view does not jump');
+    for (let i = 0; i < 90; i++) {
+      w.update(DT, 0); s.quiet(); w.draw();
+      assert.ok(Math.abs(s.seen().x - 90) < 45, `frame ${i}: still in view at ${s.seen().x.toFixed(0)}`);
+    }
+    assert.equal(W.look.on, false);
+  });
+}
+
+test('looking around: a tap on open ground, the sky or the party sends nobody anywhere', () => {
+  const s = scene(landmark("The Giant's Chair"), 25), { w, W } = s;
+  w.lookPress();
+  W.marks = []; W.labelMarks = []; W.tapBoxes = [];
+  for (const [x, y] of [[90, 170], [40, 200], [90, 20], [90, 240]]) assert.equal(w.lookTap(x, y, CSS), null, `${x}, ${y}`);
+  assert.equal(w.destination, null);
+  assert.equal(w.steerHold, null);
+});
+
+test('looking around: a monster tapped is charged, and a chat keeps the look on', () => {
+  const s = scene(landmark("The Giant's Chair"), 25), { w, W } = s;
+  w.lookPress();
+  w.qaSpawn('npc'); W.marks = [];
+  W.tapBoxes = [{ kind: 'npc', id: 'qa#0', x: 90, y: 200, w: 16, h: 28, d: 10 }];
+  const y = 190 - Math.round(W.lift);
+  assert.equal(w.lookTap(90, y, CSS), 'chat');
+  assert.ok(W.talk);
+  assert.equal(w.lookTap(20, y - 60, CSS), null, 'a tap beside the bubble does not end the look');
+  w.qaSpawn('foe');
+  W.tapBoxes = [{ kind: 'foe', id: 'foe', x: 90, y: 200, w: 20, h: 20, d: 10 }];
+  assert.equal(w.lookTap(90, y, CSS), 'go');
+  assert.equal(W.enemy.tapped, true);
 });

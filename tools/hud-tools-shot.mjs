@@ -116,6 +116,14 @@ async function run([width, height, insets]) {
   await page.mouse.click(from, y);
   ok(await page.evaluate(() => window.__steer === 0 && !window.__idle.world.hold), 'the drags and a tap did not steer');
   await page.click('#tool-done'); await game(0.8); ok(!(await look()).on && !await shown('tool-bar'), 'Done: back behind the party');
+  // A place in view tapped sends the party there and ends the look (Todd 2026-12-29).
+  await pick('look-around'); await drag(from, y, to, y); await game(1);
+  await page.evaluate(() => { window.__paint = 4; }); await page.waitForFunction(() => window.__paint === 0, null, { timeout: 60000 });
+  await page.evaluate(() => { const w = window.__idle.world, d = w.ahead(40, 0); w.tapBoxes = []; w.marks = [{ lm: { id: 'qa:place', kind: 'landmark', name: 'QA', p: d }, d: 40, box: { x: 70, y: 120, w: 40, h: 40 } }]; });
+  await page.mouse.click(width / 2, height * 140 / 320); await game(0.2);
+  ok(await page.evaluate(() => window.__idle.world.destination?.id === 'qa:place') && !await shown('tool-bar'), 'looking around, a tapped place is walked to and the look ends');
+  await shot('3-look-around-tapped');
+  await page.evaluate(() => { window.__idle.world.clearDestination(); }); await game(0.8);
   await pick('look-around'); await drag(from, y, to, y); await back(); await game(0.8); ok(!(await look()).on && !await shown('tool-bar'), 'Back: the same');
   await page.evaluate(() => { window.__steer = 0; }); await drag(from, y, to, y); await game(0.1); ok(await page.evaluate(() => window.__steer) > 0, 'then a drag steers again');
 

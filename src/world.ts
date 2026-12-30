@@ -886,6 +886,8 @@ export class World {
   private inside: Inside | null = null;
   /** Camera up vector (parallel-transported) and the party's recent positions (followers walk on them). */
   private camUp: V3 | null = null;
+  /** Tapped while looking around (lookTap): until then the camera keeps still while the party turns round to go where it faces. */
+  private turnUntil = 0;
   /**
    * The party's body facing (Todd 2026-12-12, loose camera): it turns quickly to face where the party
    * walks (facing.ts, the law the camera itself used to follow); the camera follows it loosely (loosecam.ts),
@@ -5366,11 +5368,11 @@ export class World {
    * [fieldtap] A tap on the walking scene, against what is tappable this frame. Returns true when
    * it hit something (a monster is charged, a traveller talks, a chest is fetched).
    */
-  private tapField(x: number, y: number, cssPerUnit: number, foesOnly = false): boolean {
+  private tapField(x: number, y: number, cssPerUnit: number, foesOnly = false, looking = false): boolean {
     const hit = hitTest(foesOnly ? this.tapBoxes.filter(b => b.kind === 'foe' || b.kind === 'rare') : this.tapBoxes, x, y, cssPerUnit);
     if (!hit) {
       // A tap off the speech bubble closes it (and is used up, so it does not also steer).
-      if (this.talk) { this.talk = null; return true; }
+      if (this.talk && !looking) { this.talk = null; return true; }
       return false;
     }
     this.ripples.push({ x, y, t: 0, color: RING[hit.kind] });
@@ -6541,6 +6543,20 @@ export class World {
   lookPress() { this.look.press(); }
   lookDrag(dx: number, dy: number) { this.look.drag(dx, dy); }
   lookRelease() { this.look.release(); }
+  /**
+   * A tap while looking around (Todd 2026-12-29: "if I see a landmark or something, I should be able to tap on it and
+   * send my party there"): only on a thing in view (a place, a foe, a chest, a traveller), never the open ground, so
+   * a short drag steers nobody. 'go': the party sets off, and the camera follows it from the way the view faced.
+   */
+  lookTap(x: number, y: number, cssPerUnit = 2): 'go' | 'chat' | null {
+    if (!this.mayLook) return null;
+    const said = this.talk;
+    if (!this.tapView(x, y + Math.round(this.lift), cssPerUnit, true)) return null;
+    if (this.talk && this.talk !== said) return 'chat';
+    // The chase camera takes over the view as it is turned now, instead of swinging back to the old heading first.
+    if (this.look.yaw) { this.camUp = tangent(this.pos, this.viewUp); this.look.faced(); looseReset(this.loose); this.turnUntil = this.clock + 2; }
+    return 'go';
+  }
   /** May the player look around? Not while a scene has the camera, nor on the way to the map. */
   get mayLook() {
     return !this.inside && !this.arrival && !this.chat && !this.opening
@@ -7761,7 +7777,7 @@ export class World {
   }
 
   /** A tap on the view: the party walks to a landmark; open ground or the far lands set the heading there (design §3.2). */
-  private tapView(x: number, y: number, cssPerUnit = 2): boolean {
+  private tapView(x: number, y: number, cssPerUnit = 2, looking = false): boolean {
     // stageT: the view is still easing out of a fight, so the tap was meant for that fight.
     if (this.defeat || this.battle || this.stageT > 0 || this.travel) return false;
     const hitShip = this.parkedHit;
@@ -7773,9 +7789,9 @@ export class World {
       if (balloon || hull) return this.returnToAirship();
     }
     // On the deck: a tap on the ship lands right here, never at something hidden behind it.
-    if (this.flight && this.overDeck(x, y)) { this.signals.sound('select'); this.airshipStop(this.pos); return true; }
+    if (this.flight && this.overDeck(x, y)) { if (looking) return false; this.signals.sound('select'); this.airshipStop(this.pos); return true; }
     // [fieldtap] Monsters, travellers and chests first; anything else falls through as before.
-    if (this.tapField(x, y, cssPerUnit, this.scout.up)) return true;
+    if (this.tapField(x, y, cssPerUnit, this.scout.up, looking)) return true;
     // Under sail the sea's landmarks answer a finger-sized tap and the ship goes there; the open water behind them only turns it.
     if (this.aboard) {
       const m = this.fingerMark(this.marks.filter(m => SEA_MARKS.has((m.lm as { kind?: string }).kind ?? '')), x, y, cssPerUnit);
@@ -7807,6 +7823,7 @@ export class World {
       return true;
     }
     if (m) { this.headToward(m.lm.p, this.markName(m.lm), false, { to: true }); return true; }
+    if (looking) return false;
     // Up high (t419u): a tap on the ground sets the walk target there, like a tap on the Map.
     if (this.scout.level > 0.5) return this.scoutTap(x, y);
     if (this.flight) return this.airshipTap(x, y);
@@ -7923,7 +7940,9 @@ export class World {
       const ai = Math.atan2(dot(fi, r), dot(fi, u));
       const a = camAim(Math.atan2(dot(b, r), dot(b, u)), ai);
       // Both vessels turn within the view while the chase camera catches up.
-      const step = looseStep(this.loose, a, dt, this.clock - this.steerAt < 0.6);
+      const steered = this.clock - this.steerAt < 0.6;
+      if (steered || Math.abs(a) < 0.5) this.turnUntil = 0;
+      const step = this.clock < this.turnUntil ? 0 : looseStep(this.loose, a, dt, steered);
       u = rot(u, r, step);
     } else this.loose.v = 0;   // a fight, a rest or a defeat: the view holds still, and starts again from rest
     if (this.fightTurn && this.battle) {   // ...but turns a little at the start to where the foes have ground to stand on (groundFight)

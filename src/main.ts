@@ -3217,7 +3217,7 @@ function placeZoom() {
 }
 const tool = createToolMode({
   start(mode) {
-    byId('tool-hint').textContent = mode === 'look' ? 'Drag anywhere to look around' : 'Slide to zoom';
+    byId('tool-hint').textContent = mode === 'look' ? 'Drag to look, tap to go' : 'Slide to zoom';
     toolBar.setAttribute('aria-label', mode === 'look' ? 'Look around' : 'Zoom');
     toolBar.hidden = false;
     if (mode === 'zoom') { zoomSlider.hidden = false; placeZoom(); zoomBar.sync(); return; }
@@ -3282,6 +3282,13 @@ canvas.addEventListener('pointermove', e => {
   // Inside castles and dungeons the party walks itself; drags don't steer there.
   steer = world.interior ? 0 : Math.max(-1, Math.min(1, (e.clientX - dragging.x) / 45));
 });
+/** A tap on the world. Looking around, it sends the party to what was tapped and ends the look, to watch it set off. */
+function tapWorld(x: number, y: number, cssPerUnit: number): boolean {
+  if (tool.mode !== 'look') return world.tap(x, y, cssPerUnit);
+  const did = world.lookTap(x, y, cssPerUnit);
+  if (did === 'go') tool.end();
+  return !!did;
+}
 function release(e: PointerEvent) {
   if (e.pointerId !== dragging?.id) return;
   // A short tap without dragging goes to the world (boss door, Leave, castle offers; design §2.10).
@@ -3289,9 +3296,8 @@ function release(e: PointerEvent) {
     const r = canvas.getBoundingClientRect();
     // A quick tap during a chest reveal skips it (the reward is already granted).
     if (world.revealing) world.skipReveal();
-    // Looking around, a short drag is no order to walk somewhere: only the double tap is left.
     // CSS px per logical px, so world taps can keep hit areas finger-sized (fieldtap.ts).
-    else if (tool.mode !== 'look' && world.tap((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320, r.width / 180)) { save(); refreshHud(); }
+    else if (tapWorld((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320, r.width / 180)) { save(); refreshHud(); }
     else if (!world.interior && performance.now() - lastTap < 350) { world.toggleZoom(); lastTap = 0; }
     else lastTap = performance.now();
   }
