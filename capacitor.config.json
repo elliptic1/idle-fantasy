@@ -7,7 +7,7 @@
   },
   "plugins": {
     "LocalNotifications": {
-      "smallIcon": "ic_stat_travel",
+      "smallIcon": "ic_stat_sword",
       "iconColor": "#F0B040"
     },
     "SystemBars": {
