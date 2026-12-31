@@ -15,9 +15,10 @@ const STEP = 3600;
 const NO_GAIN = 12 * STEP;
 
 /** Tiles left along the destination chain (current stop, then the rest in order). */
-export function chainLeft(p: V3, d: NonNullable<NonNullable<Game['world']>['dest']>) {
+export function chainLeft(p: V3, d: NonNullable<NonNullable<Game['world']>['dest']>): number {
   let left = angle(p, d.p) * RADIUS, at = d.p;
   for (const s of d.then ?? []) { left += angle(at, s.p) * RADIUS; at = s.p; }
+  if (d.back) left += chainLeft(at, d.back);   // the walk a side trip interrupted
   return left;
 }
 
@@ -32,7 +33,9 @@ export function forecast(g: Game, now: number, days = FORECAST_DAYS): ForecastEv
   const w = c.world!;
   const out: ForecastEvent[] = [];
   // The leg the milestones measure: from here to the end of the chain (the boss door or the last stop).
-  const endName = (w.dest!.then?.at(-1) ?? w.dest!).name;
+  let end = w.dest!;
+  while (end.back) end = end.back;
+  const endName = (end.then?.at(-1) ?? end).name;
   const total = chainLeft(w.p, w.dest!);
   const milestones = total > 20_000 ? [...LEG_MILESTONES] : [];
   let stuck = false, best = total, bestAt = 0;

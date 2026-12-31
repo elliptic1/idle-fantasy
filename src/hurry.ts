@@ -4,6 +4,7 @@ import { mountainLanding, rescueParty } from './bigworld/migrate';
 import { danger, planet } from './bigworld/gen';
 import { angle, bearingTo, RADIUS, walk } from './bigworld/sphere';
 import { EXPLORE_GO, exploreDest } from './bigworld/exploremode';
+import { nextDest } from './bigworld/side-trip';
 import { offlineWalk } from './bigworld/offline';
 import { airshipEta, etaSeconds, roadPace } from './bigworld/travel';
 import { travelRewards, awayCap, awayXp, chestGold, earnGold, earnXp, encounterLevel, partyPower, waitXp, xpToPlateau, partyLevel, type Game } from './economy';
@@ -102,8 +103,8 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   if (have < q.gems) return { ok: false, reason: `Hurry costs ${q.gems} Purple Gems. You have ${have}.`, short: q.gems - have };
   const c: Game = structuredClone(g), cw = c.world!;
   // "Arrive now" stops at the place even on a chained story walk (the next stop is set after).
-  const then = q.kind === 'arrive' ? cw.dest!.then : undefined;
-  if (then) delete cw.dest!.then;
+  const { then, back } = q.kind === 'arrive' ? cw.dest! : {};
+  if (q.kind === 'arrive') { delete cw.dest!.then; delete cw.dest!.back; }
   // The party stops ~30 s of walking outside the place, so you see it as you walk up (Todd 2026-12-27);
   // an area to explore has nothing to walk up to: it parks there and the roaming starts live, as on foot.
   const r = offlineWalk(c, q.kind === 'arrive' ? q.secs * ARRIVE_SLACK + 600 : q.secs, now, Infinity, { park: q.kind === 'arrive', approach: true });
@@ -123,10 +124,9 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
       cw.pole = undefined;
     }
   }
-  if (then?.length && outside) cw.dest!.then = then;   // the live arrival sets the next stop
-  else if (then?.length && arrived) {
-    const [next, ...rest] = then;
-    cw.dest = { ...next, ...(d.story ? { story: true } : {}), ...(rest.length ? { then: rest } : {}) };
+  if (then?.length || back) {
+    if (outside) Object.assign(cw.dest!, then ? { then } : {}, back ? { back } : {});   // the live arrival sets the next stop
+    else nextDest(cw, { ...d, then, back });   // ("Arrive now" got there, or it was refused above)
   }
   if (!spendGems(g, q.gems, 'hurry')) return { ok: false, reason: 'Not enough Purple Gems.', short: q.gems - gemCount(g) };
   // Keep the save's world object (the live World and Explorer hold it): copy the walked state in.

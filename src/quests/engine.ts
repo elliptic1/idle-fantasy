@@ -1190,7 +1190,9 @@ export class QuestSystem {
     this.steerStory();
     // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
     const farm = (this.game.world as { farm?: boolean } | undefined)?.farm === true;
-    this.applyBias(this.st.autopilot && !farm ? this.target() : null);
+    // On the way to a place the player tapped (world.ts tapWalk) the quest waits its turn.
+    const dest = this.world.destination?.(), aside = !!dest && !dest.story && !dest.stop && !exploreDest(dest.id);
+    this.applyBias(this.st.autopilot && !farm && !aside ? this.target() : null);
   }
 
   // ---- quest interiors (bigworld/quest-visit.ts) --------------------------------------------

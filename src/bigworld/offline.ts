@@ -3,7 +3,7 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, partyTile, planet, structureAt, structsOfChunk, terrain, Tile, WATER, type PoiKind } from './gen';
+import { biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, partyTile, planet, structureAt, structsOfChunk, terrain, Tile, WATER, type Poi, type PoiKind } from './gen';
 import { hasStructure } from './structures';
 import { FORGE_WALLS } from './starforge3d';
 import { STARFORGE_ID } from './places';
@@ -23,6 +23,7 @@ import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
 import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, exploreDone, type ExploreEnv } from './exploremode';
+import { nextDest } from './side-trip';
 import { offlineEncounter } from './engage';
 import { DUE_CAP } from './area-map';
 import { caveOfChunk, doneText, HALL_SECS, hallFor } from './landmark-interior';
@@ -167,6 +168,8 @@ const RUMOURS_AWAY = 3;
  * start tap you watch it come into view, walk up and go in. opts.approach: real absences, their notification forecasts and Hurry (hurry.ts).
  */
 export const APPROACH_SECS = 30;
+/** A tapped landmark on the way (side-trip.ts) is reached this close to its middle: its foot. */
+const SIDE_NEAR = 8;
 export const APPROACH_TILES = Math.round(APPROACH_SECS * SPEED);
 /** The walls round a place (structures.ts), or null for one without. */
 function wallsRound(seed: number, id: string): { p: V3; R: number } | null {
@@ -280,6 +283,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   // bay of a big range it got no closer for hundreds of tiles. No closer for ROUND_AFTER tiles: the long
   // route (route.ts, as the live autopilot) leads round, waypoint by waypoint.
   let round: LongRoute | null = null, roundBest = Infinity, roundAt = 0;
+  // The coarse walk's bends that bring the destination no closer (along the ring's wall, round and back): see below.
+  let bestLeft = Infinity, sideways = 0;
   const roundAim = (to: V3, walked: number): V3 => {
     const left = angle(p, to) * RADIUS;
     if (left < roundBest - ROUND_GAIN) { roundBest = left; roundAt = walked; }
@@ -322,6 +327,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   };
   /** Explore mode: tiles walked toward the current waypoint, and the most it may take (else it is given up). */
   let legWalked = 0, legKey = '', legBudget = 0;
+  /** On the last stretch of a side trip (side-trip.ts), on foot. */
+  const sideNear = () => !!w.dest?.back && !w.dest.stop && angle(p, w.dest.p) * RADIUS < 30;
   /** At the walls of the destination town or castle: arrived (this walk has no A* to its gate; live play walks in). */
   const wallsOf = new Map<string, { p: V3; R: number } | null>();
   const wallsFor = (id: string) => {
@@ -336,10 +343,10 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const s = w.dest?.id ? wallsFor(w.dest.id) : null;
     return !!s && angle(q, s.p) * RADIUS < s.R + 3;
   };
-  /** opts.approach: tiles from the current stop's centre where the walk waits (APPROACH_TILES outside its walls), else 0. */
+  /** opts.approach: tiles from the current stop's centre where the walk waits (APPROACH_TILES outside its walls), else 0 (a side trip never waits: the walk goes on after it). */
   const shortBy = () => {
     const d = w.dest;
-    if (!opts.approach || !d || d.stop || d.id === EXPLORE_GO || d.id.startsWith('explore:')) return 0;
+    if (!opts.approach || !d || d.stop || d.back || d.id === EXPLORE_GO || d.id.startsWith('explore:')) return 0;
     return (wallsFor(d.id)?.R ?? 0) + APPROACH_TILES;
   };
   /** Tiles from the stop where the walk ends: where the airship set down a little further out will do (no fights for the last few steps). */
@@ -518,11 +525,18 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       // A castle, dungeon, cave...: claimed by a visit inside (Todd 2026-12-27; live: world.ts claimInside), which takes its time.
       if (ENTERED.has(place.kind)) { t += VISIT_SECS; note(visited(seed, place)); }
     }
+    // A tapped landmark is visited before the walk goes on (side-trip.ts), wherever the ground stopped the party.
+    const sight = d.back && !place ? chart.globalTile(d.p).chunk.pois.find(x => x.id === d.id) : undefined;
+    if (sight && hallFor(seed, sight)) goInside(sight); else if (sight && PASSIVE.has(sight.kind)) see(sight);
     // A chained walk (the main story, design §12.2) carries straight on to the next place.
-    const next = d.then?.[0];
     if (d.story) { (w.reached ??= []).push(d.id); if (w.reached.length > 20) w.reached.splice(0, w.reached.length - 20); }
-    w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
-    if (next) { out.passed = [...(out.passed ?? []), d.name]; delete out.arrived; p = q; return; }
+    nextDest(w, d);
+    if (w.dest) { out.passed = [...(out.passed ?? []), d.name]; delete out.arrived; p = q;
+      if (d.back) { round = null; roundBest = bestLeft = Infinity; sideways = 0; }   // another way, measured afresh
+      // Back to exploring an area: tile by tile from here, never on the coarse road (as above).
+      if (exploring()) { if (coarse) parked = true; else fine = Math.min(maxTiles, out.walked + EXPLORE_FINE_TILES); }
+      return;
+    }
     // Arrived: the party stays and fights around the place for the rest of the absence (you come
     // back to where you sent it), facing on outward for when the autopilot takes over again.
     parked = true;
@@ -597,6 +611,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (hall.aim === 'map') w.mapsDue = [...w.mapsDue ?? [], { id: q.id, name: q.name, region: q.region, p: q.p }].slice(-DUE_CAP);
     return true;
   };
+  /** A place seen by standing at it: on the Map from now on. */
+  const see = (q: Pick<Poi, 'id' | 'kind' | 'name' | 'region' | 'p'>) => {
+    if (!ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) return;
+    out.found.push(q.name);
+    // t400u: a first landmark visit plays its arrival moment (marked seen, so it won't replay live).
+    if (q.kind === 'landmark' && !arrivalSeen(g, q.id)) { markArrival(g, q.id); t += ARRIVAL_SECS; out.arrivals = (out.arrivals ?? 0) + 1; }
+  };
   // A visit the app was closed on is finished first; it was the player's own find, so it pays in full on return (world.ts hallAgain).
   if (w.hall && !w.hall.due) { if (goInside(w.hall)) w.hall.due = 1; else w.hall = undefined; }
   while (t < seconds && cycle < 20000 && out.walked < fine && !w.flight && !w.voyage) {
@@ -620,11 +641,16 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
               out.blocked = 'airship'; stuck = true; stalledAt(p); break;
             }
             if (!tr && !st && angle(p, to) * RADIUS < waitWithin()) { stopShort(p, to); break; }
-            if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3) || atWalls(p)) { arrive(p); continue; }
+            if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : w.dest!.back ? SIDE_NEAR : 3) || atWalls(p)) { arrive(p); continue; }
             // Exploring, a waypoint it cannot get to straight (round a ravine, behind walls): after about twice the
             // straight way, give it up and take the next from here.
             if (exploring()) {
               if (legKey !== w.dest!.id) { legKey = w.dest!.id; legWalked = 0; legBudget = angle(p, to) * RADIUS * 1.6 + 20; }
+              if (legWalked > legBudget) { arrive(p); continue; }
+            }
+            // A side trip's place it gets no nearer to (up on a rock): as close as this is there, as it is live (world.ts nearStalled).
+            if (sideNear()) {
+              if (legKey !== `side:${w.dest!.id}`) { legKey = `side:${w.dest!.id}`; legWalked = 0; legBudget = angle(p, to) * RADIUS * 1.6 + 20; }
               if (legWalked > legBudget) { arrive(p); continue; }
             }
             const aim = tr || st || exploring() ? to : roundAim(to, out.walked + s);
@@ -658,6 +684,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             if (exploring() && boxed > 20) { boxed = 0; arrive(p); continue; }
             // [ports] Boxed in by the open sea with a ship to hand: sail instead.
             if (boxed > 20 && gatedAt(walk(p, f, 1).p) && seaInWay()) { boxed = 0; break; }
+            if (boxed > 20 && sideNear()) { boxed = 0; arrive(p); continue; }   // a side trip's place shut in: near enough
             f = turn(p, f, Math.PI * 0.75 + (out.walked % 3) * 0.3); stuck = ++boxed > 40; if (stuck) break; continue;
           }
         }
@@ -681,11 +708,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             if (hallFor(seed, q)) { goInside(q); continue; }
             // A spring on the way (springs.ts): revive and heal when needed.
             if (q.kind === 'spring' && (koCount(g) || livingHp(g) < 0.9) && !springDry(w, q.id, at(), SPRING_COOLDOWN)) { useSpring(w, q.id, at()); care.spring += restoreParty(g, { revive: true }).length; }
-            if (ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) {
-              out.found.push(q.name);
-              // t400u: a first landmark visit plays its arrival moment (marked seen, so it won't replay live).
-              if (q.kind === 'landmark' && !arrivalSeen(g, q.id)) { markArrival(g, q.id); t += ARRIVAL_SECS; out.arrivals = (out.arrivals ?? 0) + 1; }
-            }
+            see(q);
           }
         }
       }
@@ -757,8 +780,6 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   let lastTrail = 0, lastChest = 0, lastLand = biomeAt(seed, p, pl.spawn, pl.seaLevel);
   const lands = new Set<number>([lastLand]);
   let side = 1;
-  // Bends that bring the destination no closer (along the ring's wall, round and back): see below.
-  let bestLeft = Infinity, sideways = 0;
   /** Safe ground within 2.5 looks straight ahead, and every fight on the way survivable from full health. */
   const crossable = (dir: V3) => {
     const far = Math.min(LOOK * 2.5, angle(p, dest() ?? walk(p, dir, LOOK * 2.5).p) * RADIUS);

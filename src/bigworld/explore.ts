@@ -36,7 +36,8 @@ export interface WorldSave {
   /** `vehicle`: a maker's town (main story, vehicle-quests.ts): arriving there plays the talk and reveal. */
   /** A ground tap in flight pauses the route for a short walk after touchdown. */
   /** `stop`: a stop tapped in flight, `seconds` of exploring before flying `onward`; `walk`: seconds left to get to the tapped place on foot first (gone once there). */
-  dest?: { stop?: { seconds: number; walk?: number; onward: NonNullable<WorldSave['dest']> }; id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] };
+  /** `back`: the walk a tapped place interrupted, taken up again after it (side-trip.ts); `exploring`: on such a walk, the area it was exploring. */
+  dest?: { back?: NonNullable<WorldSave['dest']>; exploring?: WorldSave['explore']; stop?: { seconds: number; walk?: number; onward: NonNullable<WorldSave['dest']> }; id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] };
   /** Stops of a chained walk reached while away (place ids), credited by the quest engine on the next open. */
   reached?: string[];
   /** Sampled path of the party (every ~2,000 tiles, newest last), drawn on the Map. */

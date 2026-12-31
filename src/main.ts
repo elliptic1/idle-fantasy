@@ -96,6 +96,7 @@ if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/ga
 import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { gemTravelHint, gemTravelLabel, payGemTravel, type GemTravelPlan } from './gemtravel';
+import { queued } from './bigworld/side-trip';
 import { tilesAway } from './ui/mapTap';
 import { campById, campsOf, fallbackCamp, isCampId, isFieldCampId } from './bigworld/camps';
 import { fieldCampsNear } from './bigworld/field-camps';
@@ -435,8 +436,8 @@ const world = new World(canvas, game, {
   // Todd 2026-12-15: a spoken line, once read, flies into the ⋯ button (the bubble's own pixels).
   talked: r => flyToTalkLog(r),
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
-  // A landmark or spot tapped in the view: like walkThere, the player's pick wins over Head toward quest.
-  walkSet: () => { quests?.system.setAutopilot(false); if (native) void rescheduleNotifications(game); },
+  // A spot tapped in the view: like walkThere, the player's pick wins over Head toward quest. After a tapped landmark the quest goes on.
+  walkSet: side => { if (!side) quests?.system.setAutopilot(false); if (native) void rescheduleNotifications(game); },
   // t419u: the scout camera rose past bird's-eye: the map opens on the party, its up the view's heading.
   // 2026-12-11 (Todd): it opens straight into the full-screen map (the panel first, so Back shrinks
   // full screen to the panel before closing it), zooming out of the view; pinching in comes back.
@@ -1917,7 +1918,7 @@ function showMap() {
     const mode = flightEta === undefined ? 'Walking' : 'Flying';
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');
-    info.append(node('strong', '', xp && dest.id === EXPLORE_GO ? `${mode} to ${dest.name} to explore it` : `${mode} to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
+    info.append(node('strong', '', xp && dest.id === EXPLORE_GO ? `${mode} to ${dest.name} to explore it` : `${mode} to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace${queued(dest).map(n => ` · then ${n}`).join('')} · the party keeps going while you are away`));
     // Hurry beside Stop on a journey over an hour (same menu and confirm step as the travel bar).
     if (left > HURRY.minSecs) d.append(info, hurryButton('buy hurry-btn'), button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
     else d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));

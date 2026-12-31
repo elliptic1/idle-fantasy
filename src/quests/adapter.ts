@@ -42,7 +42,7 @@ export interface QuestWorld {
 }
 
 /** `armory`: a held stop at armory N's town (main story): the party walks in to shop (world.ts steerToDest). `vehicle`: a maker's town. */
-export interface StoryDest { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] }
+export interface StoryDest { id: string; name: string; p: V3; /** A stop on a flight. */ stop?: object; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] }
 
 export interface QuestEconomy {
   grantXp(g: Game, n: number): void;

@@ -73,6 +73,7 @@ import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOp
 import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty, siteOfPoi, stashesNear, type ChestSite } from './bigworld/chestSites';
 import { stashProp } from './bigworld/stash-art';
 import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type ExploreEnv } from './bigworld/exploremode';
+import { dropDest, nextDest, queued, sideTrip, type Dest } from './bigworld/side-trip';
 import { flood, lineClear, planRoute, slopeCost, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
@@ -503,7 +504,7 @@ export interface Signals {
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
   armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean; /** Town reputation discount (0..0.12). */ discount?: number }) => void;
   /** A tap in the view, on foot, set a new destination: head to quest steps aside, as with the Map's Walk there (main.ts). */
-  walkSet?: () => void;
+  walkSet?: (sideTrip: boolean) => void;
 }
 
 /** [groups] One monster of an encounter: its look and name, and its battle spot (party-relative stage units). */
@@ -1377,7 +1378,8 @@ export class World {
     if (this.gemTravelBlocker()) return false;
     const w = this.game.world!;
     w.explore = undefined;
-    w.dest = { id: dest.id, name: dest.name, p: dest.p };
+    const back = w.dest?.id === dest.id ? w.dest.back : undefined;
+    w.dest = { id: dest.id, name: dest.name, p: dest.p, ...(back ? { back } : {}) };
     this.healGoal = null; this.campDetour = null; this.noWayFor = '';
     this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null; this.wildOf?.clear();
     const reg = regionAt(this.game.seed, plan.land);
@@ -1491,7 +1493,7 @@ export class World {
    * Set (or clear) the destination quietly: the main story steers this way (design §12.2), with
    * `then` naming the places to walk on to after this one (live and offline).
    */
-  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] } | null) {
+  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[]; back?: Dest } | null) {
     const w = this.game.world!;
     if (!d) { if (w.dest) this.decide('dest', `walk to ${w.dest.name} cleared`); w.dest = undefined; w.explore = undefined; return; }
     // Inside the very place (Todd 2026-12-13: "→ The Whispering Crypt · under a minute" on its third
@@ -1499,7 +1501,7 @@ export class World {
     if (this.inside && d.id === this.inside.plan.id) { if (w.dest?.id === d.id) w.dest = undefined; return; }
     if (!d.id.startsWith('explore')) w.explore = undefined;   // another walk (a quest's Go) ends exploring
     const fresh = w.dest?.id !== d.id;
-    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.vehicle ? { vehicle: d.vehicle } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
+    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.vehicle ? { vehicle: d.vehicle } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}), ...(d.back ? { back: d.back } : {}) };
     if (fresh) {
       const p = this.pos;
       this.decide('dest', `walk to ${d.name} (${d.id}${d.story ? ', story' : ''}) ${(angle(p, d.p) * RADIUS).toFixed(0)} tiles, at ${this.dlogAt(d.p)}`);
@@ -1543,7 +1545,7 @@ export class World {
     if (this.hold) this.endHold(`new course for ${name}`);
     const dest = this.game.world!.dest;
     const eta = dest ? formatEta(etaSeconds(this.game.seed, p, target, 32, partyLevel(this.game))) : '';
-    this.signals.toast({ title: `Heading for ${name}`, detail: dest ? `${eta} at idle pace, fights included. The party keeps walking while you are away. Drag to change course.` : 'The party will walk there on its own. Drag to change course.' });
+    this.signals.toast({ title: `Heading for ${name}`, detail: dest ? `${eta} at idle pace, fights included.${dest.back ? ` Then back on the way: ${queued(dest)[0]}.` : ''} The party keeps walking while you are away. Drag to change course.` : 'The party will walk there on its own. Drag to change course.' });
   }
 
   /** The steering hold for the indicator (main.ts), or null when the autopilot is in charge. */
@@ -2023,7 +2025,7 @@ export class World {
       this.explorer.mark(camp.id, Date.now());
       // A Walk there into lands far beyond the party would only lead it back to the same death: drop it.
       const dest = w.dest;
-      if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) w.dest = dest.stop?.onward;   // (a stop on a flight: the trip goes on)
+      if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) { if (dest.stop) w.dest = dest.stop.onward; else dropDest(w, dest); }   // (a stop on a flight, a side trip: the trip goes on)
       d.respawned = true; d.name = camp.name;
       tele.revive('camp');   // [analytics]
       const where = `${camp.name} (Lv ${camp.shown} camp)`;
@@ -2413,13 +2415,13 @@ export class World {
     }
     if (there) {
       // A chained walk (the main story) carries straight on to the next place.
-      const next = d.then?.[0];
-      this.decide('dest', `arrived at ${d.name}${next ? `, on to ${next.name}` : ''}`);
+      const next = d.then?.[0], on = next?.name ?? queued(d)[0];
+      this.decide('dest', `arrived at ${d.name}${on ? `, on to ${on}` : ''}`);
       this.arrivedAt = { id: d.id, until: this.clock + DEST_GRACE };
       this.advanceDest(d);
       // Sent to a dungeon or castle from the Map: in at once (Todd 2026-12-28: "they just tag it and keep walking").
       if (!d.stop && !next && this.enterDest(d.id)) return;
-      this.signals.toast({ title: `Arrived at ${d.name}`, detail: d.stop ? 'The party explores here for 45 seconds, then flies on.' : next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
+      this.signals.toast({ title: `Arrived at ${d.name}`, detail: d.stop ? 'The party explores here for 45 seconds, then flies on.' : next ? `On toward ${next.name}.` : on ? `Back on the way: ${on}.` : 'The party will carry on exploring from here.', tone: 'region' });
       // A place to go into (a dungeon at the end of a Walk there): in now, wherever the ground stopped the party.
       if (stalled) this.enterDest(d.id);
       return;
@@ -2435,9 +2437,10 @@ export class World {
 
   /** The destination is reached: the chained walk's next place, or none; a stop's place: its time there starts. */
   private advanceDest(d: NonNullable<WorldSave['dest']>) {
-    const w = this.game.world!, next = d.then?.[0];
+    const w = this.game.world!;
     if (d.stop) { w.dest = { id: 'airship-stop', name: d.name, p: this.pos, stop: { seconds: d.stop.seconds, onward: d.stop.onward } }; return; }
-    w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
+    nextDest(w, d);
+    if (w.dest && this.bias === d.p) this.bias = null;   // the last stretch's pull would hold it here
   }
 
   /** Near the destination: how close it has got lately (nearStalled). */
@@ -3723,9 +3726,11 @@ export class World {
     if (!sea && this.helpOver(d, d.p, `no way on foot to ${d.name}`, true)) return;
     if (this.noWayFor !== d.id) {
       this.noWayFor = d.id;
-      this.signals.toast({ title: 'No way through', detail: `Mountains wall off ${d.name}. The party stopped as close as it could get.`, tap: true });
+      this.signals.toast({ title: 'No way through', detail: `Mountains wall off ${d.name}. ${d.back ? `The party goes on: ${queued(d)[0]}.` : 'The party stopped as close as it could get.'}`, tap: true });
     }
     this.clearDestination();
+    dropDest(w, d);
+    if (this.bias === d.p) this.bias = null;
   }
 
   /** Resolve places the party is standing at (design §2.7). */
@@ -4844,7 +4849,7 @@ export class World {
       // If the interruption left only a short walk, keep that errand after the flight.
       const then = onward ? [{ id: onward.id, name: onward.name, p: onward.p, hold: onward.hold,
         vehicle: onward.vehicle, armory: onward.armory }, ...onward.then ?? []] : undefined;
-      this.setDestination({ id: next.id, name, p: next.p, then });
+      this.setDestination({ id: next.id, name, p: next.p, then, back: onward?.back });
     }
     this.steerToDest(true);
     if (!this.flight) this.signals.toast({ title: 'Back to the airship', detail: `The party will board and fly to ${name}.`, tone: 'region' });
@@ -7601,14 +7606,15 @@ export class World {
   }
 
   /**
-   * A tap in the view sends the party to a place or spot, as the Map's Walk there does. On foot, the walk it
-   * is on already (a story step's or errand's hold, armory, next places) stays as it is, and so does head to quest.
+   * A tap in the view sends the party to a place or spot. A place (`place`: a landmark, town...) is a side trip: the
+   * walk the party was on, or head to quest, goes on after it (side-trip.ts). A spot of open ground is a new walk, as the
+   * Map's Walk there is. On foot, the walk it is on already (a story step's or errand's hold, armory, next places) stays as it is.
    */
-  private tapWalk(id: string, name: string, p: V3) {
-    if (!this.onFoot) { this.walkTo(id, name, p); return; }
-    if (this.game.world!.dest?.id === id) { this.headToward(p, name, true); return; }
-    this.walkTo(id, name, p);
-    this.signals.walkSet?.();
+  private tapWalk(id: string, name: string, p: V3, place = false) {
+    if (this.onFoot && this.game.world!.dest?.id === id) { this.headToward(p, name, true); return; }
+    if (place) { sideTrip(this.game.world!, { id, name, p }); this.headToward(p, name, true); }
+    else this.walkTo(id, name, p);
+    if (this.onFoot) this.signals.walkSet?.(place);
   }
 
   /** What to call a tapped place (known-names.ts: its name only once the party knows it). */
@@ -7638,7 +7644,7 @@ export class World {
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
       if (this.flight) { this.airshipVisit(m.lm); return true; }
-      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p);
+      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p, true);
       return true;
     }
     if (y < 44) return false;
@@ -7819,7 +7825,7 @@ export class World {
     if (m && this.onFoot) {
       this.ripples.push({ x, y, t: 0, color: RING.place });
       this.signals.sound('select');
-      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p);
+      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p, true);
       return true;
     }
     if (m) { this.headToward(m.lm.p, this.markName(m.lm), false, { to: true }); return true; }
