@@ -280,7 +280,7 @@ def render_background(n, length, style, pal, seed=7, cx=0.5, cy=0.5):
     col = base + aurac * (0.42 * ell + 0.22 * bloom)[..., None] + glowc * (0.20 * rays + 0.22 * ell ** 3)[..., None]
     # close glow hugging the blade (distance from the blade edge / tip, in canvas units)
     edge = np.abs(v) - blade_halfwidth(u)
-    on_blade = (u > BLADE_U0) & (u < 1.02)
+    on_blade = u > BLADE_U0  # no upper limit: past the tip the halo fades out by distance (a cut-off showed as a hard edge)
     tipd = np.hypot((u - 1) * length, v * length)
     dist = np.where(on_blade & (u <= 1), np.maximum(edge, 0) * length, tipd)
     halo = np.exp(-(dist / 0.035) ** 2) * on_blade
