@@ -41,3 +41,13 @@ Encounters are now 1-6 monsters instead of always one.
   - slash skills hit one at 40%.
 - Overkill is wasted, and HP bars only hold back the HP actually lost.
 - **Knockout:** a hop, then a squash-and-fade with motes in the foe's colour (`party.ts KO_TIME`). The encounter pill shows "· N left".
+
+## Dungeons (2027-01-02)
+Until now a dungeon fight was always one monster: `interiorFight` never rolled a group.
+- **Size:** `foe-group.ts dungeonGroupSize(level, depth, roll, early)`, a mix of loners and groups. The chance and the
+  largest size grow with the dungeon's level and with every floor down. Under level 1 there are only loners.
+- **Captains** bring one escort from level 2, two from level 5. Dungeon bosses stay alone.
+- **Damage:** the group numbers above, and `fight-pace.ts packPain`: up to x1.5 as far as the party outclasses the
+  group, nothing extra at an even match.
+- **Saves:** a fight is never saved, only the floor, so the save format is unchanged.
+- **Measure it:** `tools/dungeon-sim.ts` plays whole dungeons with and without groups.

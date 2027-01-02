@@ -46,6 +46,25 @@ export function guardianAdds(region: number) {
 }
 
 /**
+ * Monsters in an ordinary dungeon fight (Todd 2027-01-02: "I only always fight one monster at a time"): a mix of
+ * loners and groups. Groups come oftener and bigger with the dungeon's `level` and with every floor down (`depth`,
+ * 0 at the entrance). A new party's dungeons (under level 1) keep to loners: those are close fights already.
+ * tools/dungeon-sim.ts measures whole runs with and without them.
+ */
+export const dungeonGroupChance = (level: number, depth: number) => level < 1 ? 0 : Math.min(0.8, 0.1 + 0.15 * (level - 1) + 0.1 * depth);
+export const dungeonGroupMax = (level: number, depth: number) => level < 2 ? 2 : Math.min(MAX_GROUP, 2 + Math.floor(level / 2.5) + Math.floor(depth / 2));
+export function dungeonGroupSize(level: number, depth: number, roll: number, early: boolean) {
+  if (early || (roll >>> 3) % 1000 >= dungeonGroupChance(level, depth) * 1000) return 1;
+  const hi = dungeonGroupMax(level, depth);
+  // Triangular, as groupSize: middling groups most often.
+  const u = ((roll % 997) / 997 + ((roll >>> 11) % 991) / 991) / 2;
+  return Math.min(hi, 2 + Math.floor(u * (hi - 1)));
+}
+
+/** Monsters at a dungeon captain's side: none in the first lands, then one, two in the far lands. */
+export const captainAdds = (level: number) => level >= 5 ? 2 : level >= 2 ? 1 : 0;
+
+/**
  * Who is in a fight, by kind, in order of first appearance: "Rattlebones ×2 · Star Jelly ×2".
  * Four kinds or more: the first two, then "N more", so the label stays short.
  */

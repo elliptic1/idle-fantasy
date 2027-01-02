@@ -125,12 +125,12 @@ import {
 const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteMult(g, Date.now()) * landGoldShare(g)));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
-import { bulkOf, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
+import { bulkOf, captainAdds, dungeonGroupSize, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, logical, stageFeet, stagePx, setBase, BASE, STAGE_BOTTOM, STAGE_TOP, type MiniStage } from './projection';
 import { backed, fightCircle, stageFrom, stageTo, type FightView } from './bigworld/fight-view';
 import { bestYaw, fightCam, onStage, placeFoes, type FoeSlot, type Probe } from './bigworld/fight-ground';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
-import { lull, LULL_ARRIVE, WILD_GREAT, WILD_LOOT, wildMore, wildPain, WILD_XP } from './bigworld/fight-pace';
+import { lull, LULL_ARRIVE, packPain, WILD_GREAT, WILD_LOOT, wildMore, wildPain, WILD_XP } from './bigworld/fight-pace';
 import { addTrail, approachTiles, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsBeside, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, unlockCamp, type Camp } from './bigworld/camps';
 import type { Sfx, Track } from './audio';
@@ -5910,7 +5910,7 @@ export class World {
     const guardian = b.foe.boss && j === 0;
     const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
     // Ordinary foes hit harder (economy.normalPain, Todd 2026-12-10); bosses keep their own calibration.
-    let pain = livePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw)) * (this.wildFight(b) ? wildPain(homeShare(raw)) : 1);
+    let pain = livePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw)) * (this.wildFight(b) ? wildPain(homeShare(raw)) : !b.foe.boss && b.foe.interior && b.foes.length > 1 ? packPain(partyPower(g) - raw, homeShare(raw)) : 1);
     // No one-shot from full HP unless the party is far underpowered (economy.ONE_SHOT_RATIO).
     const cap = powerRatio(partyPower(g), lvl) >= ONE_SHOT_RATIO ? ONE_SHOT_CAP : 1;
     if (guardian) {
@@ -9822,14 +9822,24 @@ export class World {
       // [t416u] dungeon fights are the land's own locals
       const m = memberOf(pal, roll, roll);
       const archetype = info.roster[roll % info.roster.length];
-      this.startBattle({
+      const level = this.interiorLevel();
+      const foe: Target = {
         p: this.pos, look: m?.look ?? { archetype, hue: info.hue[roll % info.roster.length], size: 1, seed: roll },
-        name: m?.name ?? wildName(ADJECTIVES[pal][roll % 4], archetype), boss: false, level: this.interiorLevel(), interior: 'fight',
-      });
+        name: m?.name ?? wildName(ADJECTIVES[pal][roll % 4], archetype), boss: false, level, interior: 'fight',
+      };
+      // [groups] A mix of loners and groups, more and bigger the deeper the floor (Todd 2027-01-02).
+      const n = dungeonGroupSize(level, this.depth(), hash(g.seed, this.spawnCount, 913), g.totalKills < 6);
+      if (n > 1) this.rollGroup(foe, n, roll, pal);
+      this.startBattle(foe);
     } else if (kind === 'mini') {
       const look = this.bossLook('mini');
-      const cap = s.map.captain ?? `${speciesById(look.species)?.name ?? foeName(look.archetype)} Captain`;
-      this.startBattle({ p: this.pos, look, name: cap, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
+      const kind = speciesById(look.species)?.name ?? foeName(look.archetype), cap = s.map.captain ?? `${kind} Captain`;
+      const level = this.interiorLevel('mini'), foe: Target = { p: this.pos, look, name: kind, boss: false, level, interior: 'mini' };
+      const adds = captainAdds(level);
+      if (adds) this.rollGroup(foe, 1 + adds, look.seed, pal);
+      foe.name = cap;   // the captain keeps its title; its pack goes by their kind
+      if (foe.group) foe.group[0].name = cap;
+      this.startBattle(foe);
       this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${cap} · ${this.floorLabel()}`, tone: 'boss' });
     } else {
       this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel('boss'), interior: 'boss' });
