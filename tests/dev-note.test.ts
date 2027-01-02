@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { NoticeQueue } from '../src/notices';
-import { createDevNote, DRAFT_KEY, type NoteDeps } from '../src/ui/devNote';
+import { createDevNote, parseAddress, ADDRESS_KEY, DRAFT_KEY, type NoteDeps } from '../src/ui/devNote';
 
 type Post = Parameters<NoteDeps['post']>[0];
 const context = { version: 'v1.2.3 (build 4)', platform: 'android', place: 'Hearthstead', level: 7 };
@@ -13,14 +13,15 @@ const context = { version: 'v1.2.3 (build 4)', platform: 'android', place: 'Hear
 function rig(answer: () => Promise<{ status: number; data: unknown }> = async () => ({ status: 200, data: { ok: true } })) {
   const kept = new Map<string, string>(), posts: Post[] = [], notices: { title: string; detail: string }[] = [];
   const r = {
-    kept, posts, notices, answer, up: true, health: 200, seen: Promise.resolve(),
+    kept, posts, notices, answer, up: true, down: new Error('offline') as unknown, offline: false, health: 200, seen: Promise.resolve(),
     deps: {
-      ping: async (o: { url: string }) => { assert.equal(o.url, 'https://computer.example/health'); if (!r.up) throw new Error('offline'); return { status: r.health }; },
+      ping: async (o: { url: string }) => { assert.equal(o.url, 'https://computer.example/health'); if (!r.up) throw r.down; return { status: r.health }; },
       post: (o: Post) => { posts.push(o); return r.answer(); },
       storage: () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }),
       notify: (n: { title: string; detail: string }) => void notices.push(n),
       context: () => context,
       visible: () => r.seen,
+      offline: () => r.offline,
     } satisfies NoteDeps,
     note: () => createDevNote('https://computer.example', r.deps),
   };
@@ -48,7 +49,7 @@ test('a failed note keeps its words and id, through a restart; changed words get
   r.up = false;
   note.watch(x => heard.push(x));
   note.setText('draft');
-  const offline = { ok: false, error: 'Couldn\u2019t reach your computer. Is Tailscale on?' };
+  const offline = { ok: false, error: 'Your computer (computer) isn\u2019t answering. It may be off or asleep. Your note is kept: open it to send again.' };
   assert.deepEqual(await note.send(), offline);
   assert.deepEqual(heard, [offline]);
   assert.equal(r.notices.length, 0, 'the open window shows it');
@@ -69,6 +70,47 @@ test('a failed note keeps its words and id, through a restart; changed words get
   r.answer = async () => ({ status: 200, data: {} });
   assert.deepEqual(await again.send(), { ok: false, error: 'Your computer refused the note (200).' });
   assert.equal(again.text, 'draft, and more');
+});
+
+test('the error tells Tailscale off, phone offline and a silent computer apart; the words stay each time', async () => {
+  const r = rig(), note = r.note();
+  r.up = false;
+  const says = async (down: unknown, pattern: RegExp) => {
+    r.down = down;
+    note.setText('keep me');
+    const got = await note.send();
+    assert.ok(got && !got.ok);
+    assert.match(got.error, pattern);
+    assert.equal(r.note().text, 'keep me');
+  };
+  await says({ code: 'UnknownHostException', message: 'x' }, /Tailscale is off on this phone/);
+  await says({ message: 'A server with the specified hostname could not be found.' }, /Tailscale is off on this phone/);
+  await says({ code: 'SocketTimeoutException', message: 'timeout' }, /\(computer\) isn\u2019t answering/);
+  await says({ code: 'ConnectException', message: 'refused' }, /\(computer\) isn\u2019t answering/);
+  r.offline = true;
+  await says({ code: 'UnknownHostException' }, /^This phone is offline/);
+  assert.equal(r.posts.length, 0);
+});
+
+test('the computer can be changed in the app, until a build brings a new address', async () => {
+  const kept = new Map<string, string>(), pinged: string[] = [];
+  const deps = { ...rig().deps, ping: async (o: { url: string }) => { pinged.push(o.url); return { status: 200 }; },
+    storage: () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }) };
+  const built = 'https://old.tail1.ts.net:8444', note = createDevNote(built, deps);
+  assert.equal(note.setAddress('http://evil.com'), false);
+  assert.equal(note.address, built);
+  assert.ok(note.setAddress(' newbox '));
+  const again = createDevNote(built, deps);
+  assert.deepEqual([again.computer, again.address], ['newbox', 'https://newbox.tail1.ts.net:8444']);
+  again.setText('hi');
+  await again.send();
+  assert.deepEqual(pinged, ['https://newbox.tail1.ts.net:8444/health']);
+  assert.equal(createDevNote('https://third.tail1.ts.net:8444', deps).computer, 'third');
+  assert.ok(again.setAddress(''));
+  assert.equal(again.address, built);
+  assert.equal(kept.has(ADDRESS_KEY), false);
+  assert.equal(parseAddress('https://a.b.ts.net:9/x?y', built), 'https://a.b.ts.net:9');
+  for (const bad of ['a b', 'box.example.com', '100.102.4.87', 'http://a.b.ts.net', 'https://u:p@a.b.ts.net']) assert.equal(parseAddress(bad, built), null, bad);
 });
 
 type Answer = { status: number; data: unknown };
@@ -205,7 +247,7 @@ test('a 502 from Tailscale, not from the note service, does not claim the note f
   r.health = 502;
   note.setText('hi');
   const down = await note.send();
-  assert.ok(down && !down.ok && /reach your computer/.test(down.error));
+  assert.ok(down && !down.ok && /is on, but its note service/.test(down.error));
   assert.equal(r.posts.length, 0);
   r.health = 200;
   await note.send();

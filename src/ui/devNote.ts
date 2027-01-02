@@ -16,11 +16,39 @@ export interface NoteDeps {
   /** Resolves when somebody can see the game: a notice shown behind another app would run out unseen. */
   visible(): Promise<void>;
   context(): NoteContext;
+  offline?(): boolean;
 }
 export type NoteResult = { ok: true } | { ok: false; error: string };
 
 export const DRAFT_KEY = 'idle-fantasy-dev-note';
-const UNREACHABLE = 'Couldn\u2019t reach your computer. Is Tailscale on?';
+/** The computer's address when he changed it in the note window: {url, built}. */
+export const ADDRESS_KEY = 'idle-fantasy-dev-note-computer';
+
+const origin = (url: string) => url.replace(/\/+$/, '');
+/** The computer's short name: t3os for https://t3os.example.ts.net:8444 */
+const nameOf = (url: string) => { try { return new URL(url).hostname.split('.')[0]; } catch { return url; } };
+/** What he typed as an address: a Tailscale name (`t3os`), a full host or a URL; what is missing comes from `built`.
+ *  null: not one. Only https on *.ts.net: the note service refuses any other host name. */
+export function parseAddress(typed: string, built: string): string | null {
+  try {
+    const home = new URL(built), u = new URL(/^[a-z]+:\/\//i.test(typed.trim()) ? typed.trim() : `https://${typed.trim()}`);
+    if (!u.hostname.includes('.')) u.hostname += home.hostname.slice(home.hostname.indexOf('.'));
+    if (u.protocol !== 'https:' || !u.hostname.endsWith('.ts.net') || u.username || u.password) return null;
+    return `https://${u.hostname}:${u.port || home.port || 443}`;
+  } catch { return null; }
+}
+
+/** Why the computer could not be reached. Its *.ts.net name only resolves through Tailscale, which keeps resolving it
+ *  while the computer is off: so an unknown name means Tailscale is off here (or the name is wrong), a silence means
+ *  the computer. Android rejects with the exception's class as `code`; iOS only with its message. */
+function unreachable(name: string, e: unknown, offline: boolean): string {
+  const { code, message } = (e ?? {}) as { code?: string; message?: string };
+  const kept = ' Your note is kept: open it to send again.';
+  if (offline) return `This phone is offline.${kept}`;
+  if (code === 'UnknownHostException' || /hostname could not be found|unable to resolve host/i.test(message ?? ''))
+    return `Can\u2019t find ${name}. Tailscale is off on this phone, or the computer\u2019s name changed.${kept}`;
+  return `Your computer (${name}) isn\u2019t answering. It may be off or asleep.${kept}`;
+}
 
 const NO_ANSWER = 'No answer yet, but the note may have gone through. Check T3 before sending it again.';
 /** Longer than tools/dev-notes/server.py can take (tailscale 10 s, git fetch 20 s, t3 90 s). */
@@ -39,7 +67,13 @@ type Outgoing = { id: string; text: string; context: NoteContext; posted?: boole
  * computer); both are kept, so a note cut off by the app closing goes again (`resume`). A failed note's words come back
  * to the draft. `id` stays with its text, so a retry is not doubled. `unseen` is a failure he has not been told of yet.
  */
-export function createDevNote(url: string, deps: NoteDeps) {
+export function createDevNote(built: string, deps: NoteDeps) {
+  built = origin(built);
+  let url = built;
+  try {   // an address he set lasts until a build comes with a new one
+    const kept = JSON.parse(deps.storage().getItem(ADDRESS_KEY) ?? '{}');
+    if (kept.built === built) url = parseAddress(String(kept.url), built) ?? built;
+  } catch { /* the build's */ }
   let text = '', id = '', idFor = '', posted = false, out: Outgoing[] = [], unseen: NoteNotice | null = null;
   try {
     const kept = JSON.parse(deps.storage().getItem(DRAFT_KEY) ?? '{}');
@@ -59,10 +93,12 @@ export function createDevNote(url: string, deps: NoteDeps) {
   /** `maybe`: it may have started all the same. `again`: sending the same words after this is a new note. */
   async function post(note: Outgoing): Promise<NoteResult & { maybe?: boolean; again?: boolean }> {
     const before = !!note.posted, unsure = { ok: false, error: NO_ANSWER, maybe: true } as const;
-    const base = url.replace(/\/+$/, '');
+    const base = url;
     // Tailscale answers 502 itself when the note service is down.
-    const up = await deps.ping({ url: `${base}/health`, connectTimeout: PING_MS, readTimeout: PING_MS }).then(r => r.status === 200, () => false);
-    if (!up) return before ? unsure : { ok: false, error: UNREACHABLE };
+    const why = await deps.ping({ url: `${base}/health`, connectTimeout: PING_MS, readTimeout: PING_MS }).then(
+      r => r.status === 200 ? null : `Your computer (${nameOf(base)}) is on, but its note service isn\u2019t running (${r.status}). Your note is kept: open it to send again.`,
+      e => unreachable(nameOf(base), e, !!deps.offline?.()));
+    if (why) return before ? unsure : { ok: false, error: why };
     note.posted = true; keep();
     try {
       const r = await deps.post({
@@ -108,6 +144,19 @@ export function createDevNote(url: string, deps: NoteDeps) {
   return {
     get text() { return text; },
     setText(next: string) { text = next; keep(); },
+    get computer() { return nameOf(url); },
+    get address() { return url; },
+    /** Another computer to send to; empty goes back to the build's. false: not a Tailscale address, nothing changed. */
+    setAddress(typed: string): boolean {
+      const next = typed.trim() ? parseAddress(typed, built) : built;
+      if (!next) return false;
+      url = next;
+      try {
+        if (url === built) deps.storage().removeItem(ADDRESS_KEY);
+        else deps.storage().setItem(ADDRESS_KEY, JSON.stringify({ url, built }));
+      } catch { /* lasts as long as the app */ }
+      return true;
+    },
     /** The open window hears how a send ends; with none open, a notice says a failure. Returns unwatch. */
     watch(fn: (r: NoteResult) => void) { watchers.add(fn); return () => { watchers.delete(fn); }; },
     /** The draft is in the outbox when this returns its promise. null: nothing to send. */
@@ -138,7 +187,7 @@ const visible = () => new Promise<void>(res => {
 
 /** The button, straight after `toggle`, and its window. */
 export function initDevNote(url: string, toggle: HTMLElement, deps: AppDeps) {
-  const note = createDevNote(url, { ...deps, ping: o => CapacitorHttp.get(o), post: o => CapacitorHttp.post(o), storage: () => localStorage, visible });
+  const note = createDevNote(url, { ...deps, ping: o => CapacitorHttp.get(o), post: o => CapacitorHttp.post(o), storage: () => localStorage, visible, offline: () => !navigator.onLine });
   void note.resume();
   const button = document.createElement('button');
   button.id = 'dev-note';
@@ -183,8 +232,20 @@ function openNote(note: ReturnType<typeof createDevNote>, modal: typeof PixelMod
   });
   input.addEventListener('input', () => { note.setText(input.value); refresh(); });
   // The game's key listeners take A, D and the arrows for steering. Escape is caught before this (capture).
-  for (const name of ['keydown', 'keyup'] as const) input.addEventListener(name, e => e.stopPropagation());
-  m.body.append(input, status, send);
+  const place = document.createElement('details'), summary = document.createElement('summary'), address = document.createElement('input');
+  address.type = 'url';
+  address.autocapitalize = 'off';
+  address.spellcheck = false;
+  address.setAttribute('aria-label', 'The computer\u2019s Tailscale name');
+  const showPlace = () => { summary.textContent = `Sends to: ${note.computer}`; address.value = note.address; };
+  showPlace();
+  address.addEventListener('change', () => {
+    status.textContent = note.setAddress(address.value) ? '' : 'That isn\u2019t a Tailscale name. Try just the computer\u2019s name, like t3os.';
+    showPlace();
+  });
+  place.append(summary, address);
+  for (const field of [input, address]) for (const name of ['keydown', 'keyup'] as const) field.addEventListener(name, e => e.stopPropagation());
+  m.body.append(input, status, send, place);
   refresh();
   // Focus inside the tap brings the keyboard up; again after PixelModal has focused its X.
   input.focus();

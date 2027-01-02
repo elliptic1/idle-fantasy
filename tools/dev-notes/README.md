@@ -28,6 +28,12 @@ Body: `{"id": "<8-64 letters, digits, dashes>", "text": "...", "context": {"vers
 
 Run it again after changing `server.py`. It prints the command that sets the `DEV_NOTES_URL` secret.
 
+## Moving to another computer
+
+Since 2027-01-02 it runs on `t3os`. On the new box: clone the repo to `~/workspace/idle-fantasy`, add it as a T3
+project, sign in `gh` and Claude, run `install.sh`, then set the secret. An installed build can be pointed at the new
+box at once: note window, "Sends to", type its Tailscale name.
+
 ## Logs and saved notes
 
     journalctl --user -u if-dev-notes -f

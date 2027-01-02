@@ -252,13 +252,14 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #dev-note { border-top: 1px solid rgba(255, 255, 255, .16); }
 #dev-note::after { top: 0; }
 .px-modal-back:has(> .dev-note) { place-items: start center; }
-.dev-note textarea {
+.dev-note textarea, .dev-note details input {
   display: block; box-sizing: border-box; width: 100%; resize: none; padding: calc(2 * var(--px)) calc(3 * var(--px));
   border: var(--px) solid var(--ink); border-radius: 0; background: var(--row); color: var(--text);
   font: 400 var(--fs-s)/1.35 var(--font); user-select: text; -webkit-user-select: text;
 }
 .dev-note [role="status"] { min-height: 1.4em; margin: calc(2 * var(--px)) 0; }
 .dev-note .px-modal-body .px-btn { width: 100%; }
+.dev-note summary { padding: calc(4 * var(--px)) 0; font-size: var(--fs-s); }
 /* The list and the volume sliders drop from ⋯ (40px tall), over the note button; a short screen scrolls them. */
 .tools-list, .audio-mixer { position: absolute; top: calc(40px + 2 * var(--px)); right: calc(-3 * var(--px)); pointer-events: auto; }
 .tools-list { width: 178px; }
